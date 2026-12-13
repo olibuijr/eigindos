@@ -324,6 +324,8 @@ pub enum Message {
     HostInput(String),
     HostDone,
     Autologin(bool),
+    Cloud(bool),
+    Verified(Result<serde_json::Value, i32>),
     StartInstall,
     Tick,
     Reboot,
@@ -354,6 +356,10 @@ pub struct App {
     hostname_edited: bool,
     editing_host: bool,
     autologin: bool,
+    cloud: bool,
+    checking: bool,
+    profile: Option<serde_json::Value>,
+    issue: i32,
     // install
     child: Option<std::process::Child>,
     events_pos: u64,
@@ -382,7 +388,7 @@ impl App {
         logic::fullname_valid(&self.fullname)
             && logic::username_valid(&self.username)
             && !self.password.is_empty()
-            && self.password == self.confirm
+            && (if self.cloud { self.fullname.contains('@') } else { self.password == self.confirm })
             && logic::hostname_valid(&self.hostname)
     }
 
@@ -390,7 +396,7 @@ impl App {
         match self.page {
             Page::Welcome => true,
             Page::Disk => self.selected_disk().is_some(),
-            Page::Account => self.account_valid(),
+            Page::Account => self.account_valid() && !self.checking,
             Page::Erase => true,
             _ => false,
         }
@@ -453,7 +459,7 @@ impl App {
     }
 
     fn start_install(&mut self) -> Task<Message> {
-        if self.page != Page::Erase || !self.account_valid() {
+        if self.page != Page::Erase || !self.account_valid() || self.cloud != self.profile.is_some() {
             return Task::none();
         }
         let Some(target) = self.selected_disk() else {
@@ -473,7 +479,10 @@ impl App {
             language: self.lang.to_string(),
             keyboard: self.layouts[self.kb].label.clone(),
             timezone: logic::timezone_for(self.lang, &self.layouts[self.kb].xkb_layout).to_string(),
-            fullname: self.fullname.trim().to_string(),
+            fullname: self.profile.as_ref().and_then(|p| p["name"].as_str())
+                .filter(|name| logic::fullname_valid(name))
+                .unwrap_or(self.fullname.trim()).to_string(),
+            eigind_id: self.profile.clone(),
             username: self.username.clone(),
             password_hash: hash,
             hostname: self.hostname.clone(),
@@ -655,6 +664,10 @@ impl Application for App {
             hostname_edited: false,
             editing_host: false,
             autologin: false,
+            cloud: false,
+            checking: false,
+            profile: None,
+            issue: 0,
             child: None,
             events_pos: 0,
             pm: 0,
@@ -694,7 +707,35 @@ impl Application for App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if self.checking && !matches!(&message, Message::Verified(_)) {
+            return Task::none();
+        }
         match message {
+            Message::Cloud(enabled) => {
+                self.cloud = enabled;
+                self.autologin = false;
+                self.show_pw = false;
+                self.fullname.clear();
+                self.username.clear();
+                self.username_edited = false;
+                self.password.clear();
+                self.confirm.clear();
+                self.profile = None;
+                self.issue = 0;
+                return widget::text_input::focus(Self::id("fullname"));
+            }
+            Message::Verified(result) => {
+                self.checking = false;
+                match result {
+                    Ok(profile) => {
+                        self.profile = Some(profile);
+                        self.confirm.clear();
+                        self.issue = 0;
+                        return self.goto(Page::Erase);
+                    }
+                    Err(code) => self.issue = code,
+                }
+            }
             Message::Noop => {}
             Message::SetLang(l) => {
                 self.lang = l;
@@ -714,6 +755,14 @@ impl Application for App {
                     return match self.page {
                         Page::Welcome => self.goto(Page::Disk),
                         Page::Disk => self.goto(Page::Account),
+                        Page::Account if self.cloud => {
+                            self.checking = true;
+                            self.profile = None;
+                            let payload = serde_json::json!([self.fullname, self.password, self.confirm]);
+                            cosmic::task::future(async move {
+                                Message::Verified(tokio::task::spawn_blocking(move || verify_id(payload)).await.unwrap_or(Err(1)))
+                            })
+                        }
                         Page::Account => self.goto(Page::Erase),
                         Page::Erase => self.start_install(),
                         _ => Task::none(),
@@ -771,7 +820,7 @@ impl Application for App {
             Message::FullName(s) => {
                 self.fullname = s;
                 if !self.username_edited {
-                    self.username = logic::derive_username(&self.fullname);
+                    self.username = logic::derive_username(if self.cloud { self.fullname.split('@').next().unwrap_or("") } else { &self.fullname });
                 }
                 self.refresh_hostname();
             }
@@ -786,7 +835,7 @@ impl Application for App {
                     .collect();
                 self.username_edited = !self.username.is_empty();
                 if self.username.is_empty() {
-                    self.username = logic::derive_username(&self.fullname);
+                    self.username = logic::derive_username(if self.cloud { self.fullname.split('@').next().unwrap_or("") } else { &self.fullname });
                 }
                 self.refresh_hostname();
             }
@@ -1401,16 +1450,24 @@ impl App {
         let mut body = widget::column::with_capacity(8)
             .spacing(14)
             .push(self.title(fl!("account-title")))
-            .push(field(self.label(fl!("full-name")), name.into()))
+            .push(widget::row::with_capacity(3).align_y(Alignment::Center)
+                .push(widget::text(fl!("cloud-signin")).size(15))
+                .push(widget::space::horizontal())
+                .push(widget::toggler(self.cloud).on_toggle(Message::Cloud)))
+            .push(field(self.label(if self.cloud { fl!("cloud-email") } else { fl!("full-name") }), name.into()))
             .push(field(self.label(fl!("username")), user.into()))
-            .push(field(self.label(fl!("password")), pass.into()))
-            .push(field(self.label(fl!("confirm-password")), conf.into()));
+            .push(field(self.label(fl!("password")), pass.into()));
+        if !self.cloud {
+            body = body.push(field(self.label(fl!("confirm-password")), conf.into()));
+        } else if self.issue == 3 || !self.confirm.is_empty() {
+            body = body.push(field(self.label(fl!("cloud-code")), conf.into()));
+        }
         if !self.fullname.is_empty() && !logic::fullname_valid(&self.fullname) {
             body = body.push(
                 widget::text::caption(fl!("invalid-full-name")).class(theme::Text::Color(rgb(RED))),
             );
         }
-        if mismatch {
+        if mismatch && !self.cloud {
             body = body.push(
                 widget::text::caption(fl!("passwords-mismatch"))
                     .class(theme::Text::Color(rgb(RED))),
@@ -1428,7 +1485,17 @@ impl App {
             )
             .push(widget::space::horizontal())
             .push(widget::toggler(self.autologin).on_toggle(Message::Autologin));
-        body = body.push(autologin);
+        if self.cloud {
+            let hint = match (self.checking, self.issue) {
+                (true, _) => fl!("cloud-check"),
+                (_, 0 | 3) => fl!("cloud-hint"),
+                (_, 2) => fl!("cloud-offline"),
+                _ => fl!("cloud-error"),
+            };
+            body = body.push(widget::text::caption(hint));
+        } else {
+            body = body.push(autologin);
+        }
         (
             body.into(),
             self.footer(Some(self.back_button()), Some(self.next_button())),
@@ -1479,4 +1546,18 @@ mod tests {
         let c = t.cosmic();
         assert_eq!(c.bg_divider(), c.bg_color());
     }
+}
+
+/// The live helper returns public account fields only. Keep secrets out of argv and logs.
+fn verify_id(payload: serde_json::Value) -> Result<serde_json::Value, i32> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("/usr/bin/python").arg("-I")
+        .arg(tool("eigind-id.py")).arg("verify")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|_| 1)?;
+    let pipe = child.stdin.take().ok_or(1)?;
+    serde_json::to_writer(pipe, &payload).map_err(|_| 1)?;
+    let out = child.wait_with_output().map_err(|_| 1)?;
+    if !out.status.success() { return Err(out.status.code().unwrap_or(1)); }
+    serde_json::from_slice(&out.stdout).map_err(|_| 1)
 }

@@ -289,11 +289,18 @@ al = a.get("autologin", False)
 if not isinstance(al, bool):
     err("answers: autologin must be true or false")
 vals.append("true" if al else "false")
+identity = a.get("eigind_id")
+if identity is not None:
+    if al or not isinstance(identity, dict) or identity.get("issuer") != "https://auth.olibuijr.com":
+        err("invalid Eigind ID or automatic login requested")
+    if any(not isinstance(identity.get(k), str) or not identity[k] for k in ("email","sub","tenant")):
+        err("incomplete Eigind ID")
+vals.append("true" if identity else "false")
 print("\x1f".join(vals))
 PY
 ) || die "cannot read the answers file"
   [[ $out != ERR$'\x1f'* ]] || die "${out#ERR$'\x1f'}"
-  IFS=$'\x1f' read -r language kb timezone fullname username password_hash hostname_ disk disk_identity enc autologin <<<"$out"
+  IFS=$'\x1f' read -r language kb timezone fullname username password_hash hostname_ disk disk_identity enc autologin cloud_login <<<"$out"
   [[ $language == is || $language == en ]] || die "answers: language must be is or en"
   select_layout "$kb" || die "answers: unknown keyboard layout: $kb"
   [[ $timezone =~ ^[A-Za-z0-9_+/-]+$ && $timezone != *..* && -e /usr/share/zoneinfo/$timezone ]] || die "answers: unknown timezone: $timezone"
@@ -380,7 +387,7 @@ if pci_has 0x10de "" 0x03 0x1e00; then   # NVIDIA GPU, Turing (device 0x1e00) or
   EXTRA+=(nvidia-open nvidia-utils libva-nvidia-driver)
 fi
 EIG_DISK=$DISK EIG_HOST=$HOSTNAME_ EIG_TZ=$EIGINDOS_TIMEZONE EIG_KEYMAP=$EIGINDOS_KEYMAP EIG_USER=$USERNAME \
-EIG_HASH=$password_hash EIG_FULLNAME=$fullname EIG_LANG=$language EIG_AUTOLOGIN=${autologin:-false} \
+EIG_HASH=$password_hash EIG_FULLNAME=$fullname EIG_LANG=$language EIG_AUTOLOGIN=${autologin:-false} EIG_CLOUD=${cloud_login:-false} \
 EIG_XKB_LAYOUT=$xkb_layout EIG_XKB_VARIANT=$xkb_variant EIG_XKB_OPTIONS=$xkb_options \
 EIG_PKGS=$(printf '%s\n' "${EXTRA[@]}") EIG_SERVICES="${HW_SERVICES[*]}" EIG_BRAND=$BRAND EIG_WORK=$WORK \
 EIG_INSTALLER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" \
@@ -601,7 +608,7 @@ custom = [
     HOOKS_CMD,
     put_text("/etc/systemd/system/cosmic-greeter.service", GREETER_UNIT),
     put_text("/usr/lib/eigindos/greetd-start", GREETD_START_SCRIPT, "755"),
-] + (AUTOLOGIN_CMDS if E.get("EIG_AUTOLOGIN") == "true" else [
+] + ([] if E.get("EIG_CLOUD") == "true" else AUTOLOGIN_CMDS if E.get("EIG_AUTOLOGIN") == "true" else [
     put_text("/usr/lib/eigindos/first-boot", FIRST_BOOT_SCRIPT, "755"),
     put_text("/etc/systemd/system/eigindos-first-boot.service", FIRST_BOOT_UNIT),
     "install -d /var/lib/eigindos && echo %s > /var/lib/eigindos/first-boot" % shlex.quote(E["EIG_USER"]),
@@ -689,6 +696,13 @@ if (( rc != 0 )); then
   exit 1
 fi
 if mountpoint -q /mnt; then
+  if [[ ${cloud_login:-false} == true ]]; then
+    # Bind only after archinstall has created the target UID. Never write a cloud
+    # password or session token into answers, custom commands or the install log.
+    python3 -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["eigind_id"],sys.stdout)' "$ANSWERS" |
+      arch-chroot /mnt /usr/bin/python -I /usr/lib/eigind-id/eigind-id.py enroll "$USERNAME" ||
+      die "Failed to bind the local account to Eigind ID"
+  fi
   # big branding files go straight onto the target (too large for archinstall custom_commands, which are logged)
   install -Dm644 "$BRAND/wallpapers/eigindos-dettifoss.png" /mnt/usr/share/backgrounds/eigindos/dettifoss.png
   install -Dm644 "$BRAND/wallpapers/CREDITS.md" /mnt/usr/share/backgrounds/eigindos/CREDITS.md

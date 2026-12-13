@@ -2,6 +2,8 @@
 
 Design proposal · 13 December 2026 · Offline login and build placement confirmed
 
+See the [VM pilot](eigind-id-pilot.md) for implemented behavior, verification and remaining work.
+
 ## What the user sees
 
 On a new computer, offer **Sign in with Eigind ID** and **Create a local account**. Keep the installer usable offline. Choosing Eigind ID defers account creation to a restricted setup screen on the installed system. Connect to Wi-Fi, enter the existing Eigind ID, complete any required second factor, confirm the proposed local username and enter COSMIC. Launcher shows the same account without opening a window. Open Drive or Mail straight from the dock and the app is already signed in. Drive can still ask which folders to sync.

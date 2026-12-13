@@ -68,3 +68,11 @@ try-again = Try Again
 restart = Restart
 show-details = Show details
 hide-details = Hide details
+
+cloud-signin = Sign in with Eigind ID
+cloud-email = Eigind ID email
+cloud-code = Verification code
+cloud-check = Verifying your Eigind ID…
+cloud-hint = Sign in online now. Use the same password offline and in Eigind apps.
+cloud-offline = Connect to the internet or turn off Eigind ID to create a local account.
+cloud-error = Could not sign in. Check your account, password and verification code.

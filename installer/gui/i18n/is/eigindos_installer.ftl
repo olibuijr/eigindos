@@ -68,3 +68,11 @@ try-again = Reyna aftur
 restart = Endurræsa
 show-details = Sýna upplýsingar
 hide-details = Fela upplýsingar
+
+cloud-signin = Skrá inn með Eigind ID
+cloud-email = Netfang fyrir Eigind ID
+cloud-code = Staðfestingarkóði
+cloud-check = Staðfesti Eigind ID…
+cloud-hint = Skráðu þig inn núna. Sama lykilorð virkar án nettengingar og í Eigind forritum.
+cloud-offline = Tengstu netinu eða slökktu á Eigind ID til að stofna staðbundinn aðgang.
+cloud-error = Innskráning mistókst. Athugaðu netfang, lykilorð og staðfestingarkóða.

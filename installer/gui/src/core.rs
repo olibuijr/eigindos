@@ -277,6 +277,8 @@ pub struct Answers {
     /// Log the user in at every boot and after every logout (TVs, kiosks). Optional in the file; false when absent.
     #[serde(default)]
     pub autologin: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eigind_id: Option<serde_json::Value>,
 }
 
 /// Icelandic language or keyboard -> Reykjavik; otherwise the capital's zone
@@ -590,6 +592,7 @@ mod tests {
             disk_identity: "id-1".into(),
             encrypt: false,
             autologin: true,
+            eigind_id: None,
         };
         let s = serde_json::to_string(&a).unwrap();
         assert!(s.contains("\"password_hash\":\"$6$x$y\""));

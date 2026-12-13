@@ -15,7 +15,10 @@
 
 EigindOS is a distribution built on Arch Linux. It ships a graphical installer, the COSMIC desktop with sensible
 defaults, a silent Plymouth boot, and the drivers a machine needs, picked for that machine at install time.
-Everything installs from an offline package repository on the USB stick, so no network is needed during installation.
+All packages install from the USB stick. Create a local account offline or connect to the internet and
+[sign in with Eigind ID](#eigind-id-login-pilot) to use one password for the desktop and Eigind apps.
+
+[Download EigindOS 2026.12.13 (build 3)](https://github.com/olibuijr/eigindos/releases/tag/v2026.12.13-3) · [Installation guide](#installing)
 
 The distribution is called EigindOS, but **the Arch package repositories are not rebranded**: package names, mirrors
 and keyrings are Arch's own, and an installed system updates with `pacman -Syu` from the normal Arch mirrors.
@@ -25,6 +28,7 @@ Branding lives only in EigindOS's own files and packages.
 
 - [Screenshots](#screenshots)
 - [Features](#features)
+- [Eigind ID login (pilot)](#eigind-id-login-pilot)
 - [Hardware support](#hardware-support)
 - [Installing](#installing)
 - [Building from source](#building-from-source)
@@ -43,7 +47,7 @@ Screenshots taken in a QEMU virtual machine installing the release ISO.
 | :---: | :---: | :---: |
 | ![Limine boot menu with the EigindOS entry](docs/screenshots/boot-menu.png) | ![Plymouth splash with the EigindOS logo](docs/screenshots/boot-splash.png) | ![COSMIC login screen with clock, user and Icelandic layout indicator](docs/screenshots/login.png) |
 
-### Installing
+### Installer screens
 
 The live USB boots straight into the installer. Four steps: language and keyboard, disk, account, and confirmation.
 The installer then copies the system from the USB in about a minute.
@@ -87,6 +91,26 @@ Eigind Writer, installed from the launcher, editing a document:
   NetworkManager, PipeWire with realtime scheduling (rtkit), and fstrim.
 - **Performance tuning chosen by benchmark** (`bench/`), not by folklore.
 
+## Eigind ID login (pilot)
+
+On the graphical installer's **Account** screen, turn on **Sign in with Eigind ID**. Enter your existing
+email address and password, check the suggested Linux username and enter a verification code if prompted.
+The installer verifies your account online before you confirm erasing the disk.
+
+On first boot, enter your Eigind ID password at the COSMIC login screen. Launcher signs in automatically.
+Install Drive and Mail from Launcher and open them without another sign-in. Drive still lets you choose
+which folder to sync.
+
+- **Offline login** works indefinitely with the last password verified on this computer.
+- **Password changes** through `passwd` require a connection. After changing your password elsewhere,
+  sign in online with the new password on this computer. A disconnected computer can still accept the
+  old password. The login keyring may ask for the previous password after a remote reset.
+- **Automatic desktop login** is available only for standalone local accounts. Linked accounts require
+  a public key for SSH.
+
+The [pilot report](docs/eigind-id-pilot.md) covers VM testing and limitations. Password changes were
+tested with simulated server responses. Linking an existing user in Settings is not available yet.
+
 ## Hardware support
 
 All of Arch's `linux-firmware` is included, plus hardware video decoding (VA-API for Intel and AMD, the GStreamer VA
@@ -110,29 +134,31 @@ project's Arch repository.
 > Disk encryption and dual boot are not supported yet.
 
 You need a USB stick of at least 8 GB (it will be erased too) and a 64-bit PC or Intel Mac that boots in UEFI mode.
-No internet connection is needed: every package is on the ISO.
+A local installation works offline. The optional Eigind ID sign-in needs an internet connection.
 
 ### 1. Download the ISO
 
 Get the three `.iso.partN` files and `SHA256SUMS` from the
 [latest release](https://github.com/olibuijr/eigindos/releases/latest). The ISO is split because GitHub limits each
-file to 2 GiB. Join the parts and check the result:
+file to 2 GiB. Put all four files in an empty folder. Join the parts in order and check the result.
 
 - **Linux and macOS** (Terminal, in the download folder):
 
   ```sh
-  cat eigindos-*.iso.part0 eigindos-*.iso.part1 eigindos-*.iso.part2 > eigindos.iso
+  cat eigindos-2026.12.13-3-x86_64.iso.part0 eigindos-2026.12.13-3-x86_64.iso.part1 eigindos-2026.12.13-3-x86_64.iso.part2 > eigindos.iso
   shasum -a 256 eigindos.iso        # or: sha256sum eigindos.iso
   ```
 
 - **Windows** (Command Prompt, in the download folder):
 
   ```bat
-  copy /b eigindos-2026.12.13-x86_64.iso.part0 + eigindos-2026.12.13-x86_64.iso.part1 + eigindos-2026.12.13-x86_64.iso.part2 eigindos.iso
+  copy /b eigindos-2026.12.13-3-x86_64.iso.part0 + eigindos-2026.12.13-3-x86_64.iso.part1 + eigindos-2026.12.13-3-x86_64.iso.part2 eigindos.iso
   certutil -hashfile eigindos.iso SHA256
   ```
 
-The hash must match the `.iso` line in `SHA256SUMS`. If it does not, download the parts again.
+Compare the result with the `.iso` line in `SHA256SUMS`. The SHA-256 for **build 3** is
+`297e5c0bce42f763c0e9d6b44288fc9dcb5b64f8936aea0bd16bae5577909184`.
+If the hashes differ, stop and download the parts again.
 
 ### 2. Write it to a USB stick
 
@@ -174,18 +200,18 @@ The installer starts by itself after about half a minute.
 
 1. **Welcome:** choose the language and keyboard layout. Type in the test field to check the layout.
 2. **Disk:** choose the drive to install to. Its size and what is on it now are shown.
-3. **Account:** your name, a username and a password. The computer name is filled in; *Change* edits it. This user
-   is an administrator (`sudo`). Turn on **Log in automatically** for a TV or kiosk: the desktop then opens without
-   the password at every start and again after logging out. To turn it off later, run `sudo rm /etc/eigindos/autologin`.
+3. **Account** creates the first administrator (`sudo`). Choose a local account or [Eigind ID](#eigind-id-login-pilot).
+   Check your username and use *Change* to edit the suggested computer name. For a TV or kiosk, a local account
+   can use **Log in automatically** at startup and after logout. To turn it off, run `sudo rm /etc/eigindos/autologin`.
 4. **Erase this disk?** Check the drive once more, then **Erase and Install**.
 
 Copying takes a few minutes. Keep the computer plugged in. When it is done, remove the USB stick and restart.
 
 ### 5. First start
 
-The computer starts EigindOS straight away; press any key during start-up to see the boot menu. The first start
-logs you in automatically and shows a short keyboard shortcuts guide. Later starts show the login screen, unless
-you turned on automatic login.
+Press any key during startup to see the boot menu. With Eigind ID, enter your password at the login screen.
+A local account opens the desktop automatically on first boot. Later boots require your password unless
+you enabled automatic login. A short keyboard shortcut guide appears when you first reach the desktop.
 
 Updates come from Arch Linux: open a terminal and run `sudo pacman -Syu`.
 
@@ -209,7 +235,7 @@ git clone https://github.com/olibuijr/eigindos.git && cd eigindos
 1. **Build EigindOS's own packages** (each directory under `packages/` with a `PKGBUILD`):
 
    ```sh
-   for d in cosmic-greeter eigind-launcher eigindos-settings eigindos-shortcuts eigindos-t2; do
+   for d in cosmic-greeter eigind-id-login eigind-launcher eigindos-settings eigindos-shortcuts eigindos-t2; do
      (cd packages/$d && makepkg -f --nodeps --noconfirm)
    done
    ```
@@ -227,7 +253,9 @@ git clone https://github.com/olibuijr/eigindos.git && cd eigindos
 | Path | What it is |
 | --- | --- |
 | `installer/eigindos-install` | Install backend and text installer: writes an archinstall configuration and runs it offline |
-| `installer/gui/` | Graphical installer (Rust, egui), localized in `i18n/` (English, Icelandic) |
+| `installer/gui/` | Graphical installer (Rust, libcosmic), localized in `i18n/` (English, Icelandic) |
+| `installer/eigind-id.py` | Eigind ID verification, account enrollment and desktop sessions |
+| `packages/eigind-id-login/` | PAM module and desktop startup entry |
 | `installer/packages.txt` | Packages every installed system gets |
 | `installer/repo-packages.txt` | Everything the offline repository carries, including hardware-specific packages |
 | `installer/eigindos-bootmenu` | Rewrites the Limine menu into EigindOS's and applies hardware kernel choices |
@@ -243,6 +271,7 @@ git clone https://github.com/olibuijr/eigindos.git && cd eigindos
 
 ```sh
 python3 tests/test_disks.py
+python3 tests/test_eigind_id.py
 bash tests/test-progress.sh
 bash bench/test-cyclictest.sh
 cargo test --locked --manifest-path installer/gui/Cargo.toml

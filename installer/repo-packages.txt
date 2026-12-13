@@ -27,3 +27,5 @@ eigind-launcher
 cosmic-store
 # Pinned providers (pacman --noconfirm would otherwise pick the first alphabetically)
 dbus-broker-units
+
+eigind-id-login

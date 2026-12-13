@@ -1,0 +1,21 @@
+# Maintainer: EigindOS
+pkgname=eigind-id-login
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Eigind ID account login and desktop sign-in for EigindOS"
+arch=(x86_64)
+license=(GPL-3.0-only)
+depends=(pam python shadow libxcrypt gnome-keyring libsecret)
+options=(!debug)
+source=(pam_eigind.c)
+sha256sums=('SKIP')
+
+build() {
+    cc $CFLAGS -Wall -Wextra -Wno-unused-parameter -fPIC -shared -o pam_eigind.so pam_eigind.c $LDFLAGS -lpam
+}
+
+package() {
+    install -Dm755 pam_eigind.so "$pkgdir/usr/lib/security/pam_eigind.so"
+    install -Dm755 "$startdir/../../installer/eigind-id.py" "$pkgdir/usr/lib/eigind-id/eigind-id.py"
+    install -Dm644 "$startdir/eigind-id.desktop" "$pkgdir/etc/xdg/autostart/eigind-id.desktop"
+}

@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Eigind ID
+Exec=/usr/bin/python -I /usr/lib/eigind-id/eigind-id.py session
+NoDisplay=true

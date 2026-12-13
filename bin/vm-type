@@ -38,7 +38,14 @@ def main():
     args = sys.argv[1:]
     enter = True
     if args and args[0] == "--no-enter": enter, args = False, args[1:]
-    text = " ".join(args) + ("\n" if enter else "")
+    # Read sensitive input through the pipe instead of exposing it in the process list.
+    if args == ["--stdin"]:
+        text = sys.stdin.readline().rstrip("\n")
+        if not text or sys.stdin.read(1):
+            raise SystemExit("expected a single input line")
+    else:
+        text = " ".join(args)
+    text += "\n" if enter else ""
     s = socket.socket(socket.AF_UNIX); s.connect(SOCK); f = s.makefile("rw")
     f.readline()
     def cmd(c, **a):
