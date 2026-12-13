@@ -109,7 +109,9 @@ project's Arch repository.
 > The installer **erases the whole selected drive**. It needs an unmounted drive of at least 16 GiB. Back up first.
 > Disk encryption and dual boot are not supported yet.
 
-1. Build the ISO (see below) or download a release.
+1. Download the latest ISO from [Releases](https://github.com/olibuijr/eigindos/releases/latest) (or build it, see below).
+   It is split into parts because of GitHub's 2 GiB file limit: join them with
+   `cat eigindos-*.iso.part* > eigindos.iso` and check with `sha256sum -c --ignore-missing SHA256SUMS`.
 2. Write it to a USB stick (replace `/dev/sdX` with the stick, **not** your system disk; check with `lsblk`):
 
    ```sh
