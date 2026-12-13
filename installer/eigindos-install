@@ -216,9 +216,13 @@ user_step() {
     prompt_username || abort
     prompt_password || abort
     prompt_hostname || abort
+    autologin=false
+    gum confirm --default=false --affirmative "Yes" --negative "No" \
+      "Log in automatically, also after logging out? (for TVs and kiosks)" && autologin=true
     screen
-    printf 'Field\tValue\nKeyboard\t%s\nTimezone\t%s\nName\t%s\nUsername\t%s\nPassword\t%s\nHostname\t%s\n' \
-      "$keyboard_label" "$timezone" "$fullname" "$username" "$(printf "%${#password}s" | tr ' ' '*')" "$hostname_" |
+    printf 'Field\tValue\nKeyboard\t%s\nTimezone\t%s\nName\t%s\nUsername\t%s\nPassword\t%s\nHostname\t%s\nAutomatic login\t%s\n' \
+      "$keyboard_label" "$timezone" "$fullname" "$username" "$(printf "%${#password}s" | tr ' ' '*')" "$hostname_" \
+      "$([[ $autologin == true ]] && echo Yes || echo No)" |
       gum table -s $'\t' -p | sed "s/^/$PADS/"
     echo
     gum confirm --affirmative "Yes" --negative "No, change it" "Does this look right?" && return 0
@@ -281,11 +285,15 @@ enc = a.get("encrypt", False)
 if not isinstance(enc, bool):
     err("answers: encrypt must be true or false")
 vals.append("true" if enc else "false")
+al = a.get("autologin", False)
+if not isinstance(al, bool):
+    err("answers: autologin must be true or false")
+vals.append("true" if al else "false")
 print("\x1f".join(vals))
 PY
 ) || die "cannot read the answers file"
   [[ $out != ERR$'\x1f'* ]] || die "${out#ERR$'\x1f'}"
-  IFS=$'\x1f' read -r language kb timezone fullname username password_hash hostname_ disk disk_identity enc <<<"$out"
+  IFS=$'\x1f' read -r language kb timezone fullname username password_hash hostname_ disk disk_identity enc autologin <<<"$out"
   [[ $language == is || $language == en ]] || die "answers: language must be is or en"
   select_layout "$kb" || die "answers: unknown keyboard layout: $kb"
   [[ $timezone =~ ^[A-Za-z0-9_+/-]+$ && $timezone != *..* && -e /usr/share/zoneinfo/$timezone ]] || die "answers: unknown timezone: $timezone"
@@ -372,7 +380,7 @@ if pci_has 0x10de "" 0x03 0x1e00; then   # NVIDIA GPU, Turing (device 0x1e00) or
   EXTRA+=(nvidia-open nvidia-utils libva-nvidia-driver)
 fi
 EIG_DISK=$DISK EIG_HOST=$HOSTNAME_ EIG_TZ=$EIGINDOS_TIMEZONE EIG_KEYMAP=$EIGINDOS_KEYMAP EIG_USER=$USERNAME \
-EIG_HASH=$password_hash EIG_FULLNAME=$fullname EIG_LANG=$language \
+EIG_HASH=$password_hash EIG_FULLNAME=$fullname EIG_LANG=$language EIG_AUTOLOGIN=${autologin:-false} \
 EIG_XKB_LAYOUT=$xkb_layout EIG_XKB_VARIANT=$xkb_variant EIG_XKB_OPTIONS=$xkb_options \
 EIG_PKGS=$(printf '%s\n' "${EXTRA[@]}") EIG_SERVICES="${HW_SERVICES[*]}" EIG_BRAND=$BRAND EIG_WORK=$WORK \
 EIG_INSTALLER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" \
@@ -463,6 +471,58 @@ install -d -m 755 /run/eigindos
 { cat /etc/greetd/cosmic-greeter.toml; printf '\n[initial_session]\ncommand = "start-cosmic"\nuser = "%s"\n' "$u"; } >/run/eigindos/greetd.toml.new
 mv /run/eigindos/greetd.toml.new /run/eigindos/greetd.toml
 """
+# Automatic login (installer option, for TVs and kiosks): at every boot and after every logout. greetd runs
+# [initial_session] only when its runfile is absent and never closes PAM when a session ends, so:
+#  - eigindos-autologin.service arms /run/eigindos/greetd.toml at boot with PAM service greetd-autologin;
+#  - that PAM service runs autologin-relogin when greetd opens the greeter's session (that is, after a logout),
+#    which re-arms, removes the runfile and restarts greetd. At most once a minute, so a broken session cannot loop.
+# Turn it off with: sudo rm /etc/eigindos/autologin
+AUTOLOGIN_SCRIPT = r"""#!/bin/sh
+# arms greetd's initial_session for the user named in /etc/eigindos/autologin (consumed by greetd-start)
+set -eu
+u=$(head -n1 /etc/eigindos/autologin 2>/dev/null | tr -d '[:space:]') || exit 0
+case "$u" in ""|*[!A-Za-z0-9._-]*) exit 0 ;; esac
+install -d -m 755 /run/eigindos
+{ sed 's/^service = .*/service = "greetd-autologin"/' /etc/greetd/cosmic-greeter.toml
+  printf '\n[initial_session]\ncommand = "start-cosmic"\nuser = "%s"\n' "$u"; } >/run/eigindos/greetd.toml.new
+mv /run/eigindos/greetd.toml.new /run/eigindos/greetd.toml
+rm -f /run/greetd.run
+"""
+AUTOLOGIN_RELOGIN_SCRIPT = r"""#!/bin/sh
+# PAM (greetd-autologin, open_session): greetd opened the greeter's session, so the user logged out: log in again
+[ "$PAM_TYPE" = open_session ] || exit 0
+[ "$PAM_USER" = cosmic-greeter ] || exit 0
+[ -f /etc/eigindos/autologin ] || exit 0
+case "$(systemctl is-system-running 2>/dev/null)" in stopping|offline) exit 0 ;; esac
+s=/run/eigindos/relogin.stamp
+[ -n "$(find "$s" -newermt '-60 seconds' 2>/dev/null)" ] && exit 0
+install -d -m 755 /run/eigindos && touch "$s"
+systemd-run --quiet --no-block --on-active=1 --unit="eigindos-relogin-$(date +%s)" \
+  /bin/sh -c '/usr/lib/eigindos/autologin && systemctl restart cosmic-greeter.service'
+exit 0
+"""
+AUTOLOGIN_PAM = """#%PAM-1.0
+# login, plus logging the user in again after a logout (EigindOS automatic login)
+auth       requisite    pam_nologin.so
+auth       include      system-local-login
+account    include      system-local-login
+session    include      system-local-login
+session    optional     pam_exec.so quiet type=open_session /usr/lib/eigindos/autologin-relogin
+password   include      system-local-login
+"""
+AUTOLOGIN_UNIT = """[Unit]
+Description=EigindOS automatic login
+ConditionPathExists=/etc/eigindos/autologin
+Before=cosmic-greeter.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/eigindos/autologin
+
+[Install]
+WantedBy=multi-user.target
+"""
 # greetd restarts (Restart=always) must not log in again: the armed config is renamed before it is used
 GREETD_START_SCRIPT = r"""#!/bin/sh
 c=/etc/greetd/cosmic-greeter.toml
@@ -509,6 +569,14 @@ XORG_KEYBOARD += "EndSection\n"
 
 # Run inside the target after the bootloader is installed. Only our own files are branded; repos,
 # package names, kernel and bootloader file names stay Arch.
+AUTOLOGIN_CMDS = [
+    "install -d /etc/eigindos && echo %s > /etc/eigindos/autologin" % shlex.quote(E["EIG_USER"]),
+    put_text("/usr/lib/eigindos/autologin", AUTOLOGIN_SCRIPT, "755"),
+    put_text("/usr/lib/eigindos/autologin-relogin", AUTOLOGIN_RELOGIN_SCRIPT, "755"),
+    put_text("/etc/pam.d/greetd-autologin", AUTOLOGIN_PAM),
+    put_text("/etc/systemd/system/eigindos-autologin.service", AUTOLOGIN_UNIT),
+    "systemctl enable eigindos-autologin.service",
+]
 custom = [
     put("/usr/lib/os-release", "os-release"),
     put("/etc/issue", "issue"),
@@ -533,10 +601,12 @@ custom = [
     HOOKS_CMD,
     put_text("/etc/systemd/system/cosmic-greeter.service", GREETER_UNIT),
     put_text("/usr/lib/eigindos/greetd-start", GREETD_START_SCRIPT, "755"),
+] + (AUTOLOGIN_CMDS if E.get("EIG_AUTOLOGIN") == "true" else [
     put_text("/usr/lib/eigindos/first-boot", FIRST_BOOT_SCRIPT, "755"),
     put_text("/etc/systemd/system/eigindos-first-boot.service", FIRST_BOOT_UNIT),
     "install -d /var/lib/eigindos && echo %s > /var/lib/eigindos/first-boot" % shlex.quote(E["EIG_USER"]),
     "systemctl enable eigindos-first-boot.service",
+]) + [
     # archinstall enables "services" before these commands run: re-enable so the symlinks follow the /etc unit
     # the graphical keyboard layout (login screen and desktop) is the one chosen in the form (xkb names from layouts.tsv)
     put_text("/etc/X11/xorg.conf.d/00-keyboard.conf", XORG_KEYBOARD),

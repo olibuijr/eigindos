@@ -34,6 +34,8 @@ show-password = Show password
 hide-password = Hide password
 computer-name = Computer name: { $name }
 change = Change
+autologin = Log in automatically
+autologin-hint = Opens the desktop without the password, also after logging out. For TVs and kiosks.
 done-editing = Done
 
 # Erase

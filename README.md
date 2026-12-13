@@ -175,7 +175,8 @@ The installer starts by itself after about half a minute.
 1. **Welcome:** choose the language and keyboard layout. Type in the test field to check the layout.
 2. **Disk:** choose the drive to install to. Its size and what is on it now are shown.
 3. **Account:** your name, a username and a password. The computer name is filled in; *Change* edits it. This user
-   is an administrator (`sudo`).
+   is an administrator (`sudo`). Turn on **Log in automatically** for a TV or kiosk: the desktop then opens without
+   the password at every start and again after logging out. To turn it off later, run `sudo rm /etc/eigindos/autologin`.
 4. **Erase this disk?** Check the drive once more, then **Erase and Install**.
 
 Copying takes a few minutes. Keep the computer plugged in. When it is done, remove the USB stick and restart.
@@ -183,7 +184,8 @@ Copying takes a few minutes. Keep the computer plugged in. When it is done, remo
 ### 5. First start
 
 The computer starts EigindOS straight away; press any key during start-up to see the boot menu. The first start
-logs you in automatically and shows a short keyboard shortcuts guide. Later starts show the login screen.
+logs you in automatically and shows a short keyboard shortcuts guide. Later starts show the login screen, unless
+you turned on automatic login.
 
 Updates come from Arch Linux: open a terminal and run `sudo pacman -Syu`.
 

@@ -274,6 +274,9 @@ pub struct Answers {
     pub disk: String,
     pub disk_identity: String,
     pub encrypt: bool,
+    /// Log the user in at every boot and after every logout (TVs, kiosks). Optional in the file; false when absent.
+    #[serde(default)]
+    pub autologin: bool,
 }
 
 /// Icelandic language or keyboard -> Reykjavik; otherwise the capital's zone
@@ -586,6 +589,7 @@ mod tests {
             disk: "/dev/nvme0n1".into(),
             disk_identity: "id-1".into(),
             encrypt: false,
+            autologin: true,
         };
         let s = serde_json::to_string(&a).unwrap();
         assert!(s.contains("\"password_hash\":\"$6$x$y\""));

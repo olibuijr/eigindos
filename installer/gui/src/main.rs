@@ -323,6 +323,7 @@ pub enum Message {
     HostEdit,
     HostInput(String),
     HostDone,
+    Autologin(bool),
     StartInstall,
     Tick,
     Reboot,
@@ -352,6 +353,7 @@ pub struct App {
     hostname: String,
     hostname_edited: bool,
     editing_host: bool,
+    autologin: bool,
     // install
     child: Option<std::process::Child>,
     events_pos: u64,
@@ -478,6 +480,7 @@ impl App {
             disk: target.path.clone(),
             disk_identity: target.identity.clone(),
             encrypt: false,
+            autologin: self.autologin,
         };
         self.pm = 0;
         self.label.clear();
@@ -651,6 +654,7 @@ impl Application for App {
             hw,
             hostname_edited: false,
             editing_host: false,
+            autologin: false,
             child: None,
             events_pos: 0,
             pm: 0,
@@ -794,6 +798,9 @@ impl Application for App {
                     return self.update(Message::Next);
                 }
                 return widget::text_input::focus(Self::id(f));
+            }
+            Message::Autologin(on) => {
+                self.autologin = on;
             }
             Message::HostEdit => {
                 self.editing_host = true;
@@ -1410,6 +1417,18 @@ impl App {
             );
         }
         body = body.push_maybe(host);
+        let autologin = widget::row::with_capacity(3)
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .push(
+                widget::column::with_capacity(2)
+                    .spacing(2)
+                    .push(widget::text(fl!("autologin")).size(14))
+                    .push(widget::text::caption(fl!("autologin-hint")).class(colored(SECOND))),
+            )
+            .push(widget::space::horizontal())
+            .push(widget::toggler(self.autologin).on_toggle(Message::Autologin));
+        body = body.push(autologin);
         (
             body.into(),
             self.footer(Some(self.back_button()), Some(self.next_button())),

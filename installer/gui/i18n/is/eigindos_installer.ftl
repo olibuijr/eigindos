@@ -34,6 +34,8 @@ show-password = Sýna lykilorð
 hide-password = Fela lykilorð
 computer-name = Nafn tölvu: { $name }
 change = Breyta
+autologin = Skrá inn sjálfkrafa
+autologin-hint = Opnar skjáborðið án lykilorðs, líka eftir útskráningu. Fyrir sjónvörp og kynningarskjái.
 done-editing = Lokið
 
 # Erase
