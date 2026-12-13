@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Regenerates the Limine boot menu theme in this directory (needs imagemagick, python, curl, pacman):
 #   background.png  1920x1080: the Dettifoss wallpaper blurred and darkened, the EigindOS logo, a short hint
+#   splash.png      1920x1080: the same background without logo or text, for the Plymouth splash and the installer
 #   font.bin        Terminus Bold 8x16 (ter-v16b, CP437 order) as raw glyph bitmaps, the format Limine's term_font takes
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -8,6 +9,8 @@ B=..
 FONT_TTF=${FONT_TTF:-/usr/share/fonts/noto/NotoSans-Regular.ttf}
 magick "$B/wallpapers/eigindos-dettifoss.png" -resize 1920x1080^ -gravity center -extent 1920x1080 \
   -blur 0x14 \( -size 1920x1080 xc:'#1a1b26' -alpha set -channel A -evaluate set 72% +channel \) -composite \
+  -strip splash.png
+magick splash.png \
   \( "$B/logo.png" -filter point -resize 150% \) -gravity north -geometry +0+300 -composite \
   -font "$FONT_TTF" -pointsize 22 -fill '#565f89' -gravity south -annotate +0+90 'Press Enter to start EigindOS' \
   -strip background.png
@@ -28,4 +31,4 @@ else:
 assert w == 8 and h == 16 and size == 16, (w, h, size)
 open(sys.argv[2], "wb").write(d[hdr:hdr + 256 * size])
 PY
-ls -l background.png font.bin
+ls -l background.png splash.png font.bin

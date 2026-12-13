@@ -426,6 +426,7 @@ ProgressBarBackgroundColor=0x606060
 ProgressBarForegroundColor=0xffffff
 MessageBelowAnimation=true
 UseFirmwareBackground=false
+ScaleBackgroundImage=true
 
 [boot-up]
 UseEndAnimation=false
@@ -526,6 +527,7 @@ custom = [
     # silent boot: Plymouth theme, initramfs hook, greeter that hands over from the splash
     f"install -d {THEME} && cp -a /usr/share/plymouth/themes/spinner/. {THEME}/ && rm -f {THEME}/spinner.plymouth",
     put("/usr/share/plymouth/themes/eigindos/watermark.png", "logo.png"),
+    put("/usr/share/plymouth/themes/eigindos/background-tile.png", "boot/splash.png"),  # blurred Dettifoss, scaled to the screen
     put_text("/usr/share/plymouth/themes/eigindos/eigindos.plymouth", PLYMOUTH_THEME),
     put_text("/etc/plymouth/plymouthd.conf", PLYMOUTHD_CONF),
     HOOKS_CMD,

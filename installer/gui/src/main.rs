@@ -24,6 +24,16 @@ const CARD_SEL: [u8; 3] = [0x24, 0x28, 0x3b];
 const COLUMN_W: f32 = 560.0;
 const COLUMN_H: f32 = 640.0;
 const LOGO_PNG: &[u8] = include_bytes!("../res/logo.png");
+/// Blurred, darkened Dettifoss (branding/boot/make), drawn behind every page like the boot menu and splash.
+const BACKDROP_PNG: &[u8] = include_bytes!("../../../branding/boot/splash.png");
+
+fn backdrop() -> widget::image::Handle {
+    let img = image::load_from_memory_with_format(BACKDROP_PNG, image::ImageFormat::Png)
+        .expect("splash.png")
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    widget::image::Handle::from_rgba(w, h, img.into_raw())
+}
 const RUN_DIR: &str = "/run/eigindos";
 const REBOOT_SECS: u64 = 15;
 
@@ -356,6 +366,7 @@ pub struct App {
     logo: Logo,
     logo_full: widget::image::Handle,
     logo_progress: widget::image::Handle,
+    backdrop: widget::image::Handle,
     icons: Icons,
     qa: bool,
 }
@@ -652,6 +663,7 @@ impl Application for App {
             logo,
             logo_full,
             logo_progress,
+            backdrop: backdrop(),
             icons: Icons::new(),
             qa: qa_enabled(),
         };
@@ -892,12 +904,16 @@ impl Application for App {
             Page::Progress | Page::Done | Page::Failed => self.view_hero(),
             _ => self.view_column(),
         };
-        widget::container(content)
+        let page = widget::container(content)
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .into()
+            .center_y(Length::Fill);
+        let backdrop = widget::image(self.backdrop.clone())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .content_fit(iced::ContentFit::Cover);
+        iced::widget::stack![backdrop, page].into()
     }
 }
 
