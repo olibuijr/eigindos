@@ -1,25 +1,149 @@
+<div align="center">
+
 # EigindOS
 
-Eigind's Arch Linux based distro. The distro is called EigindOS; the Arch package repositories are not rebranded.
+**A fast, quiet Arch Linux desktop with COSMIC, installed offline in about a minute.**
 
-## Layout
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+![Base: Arch Linux](https://img.shields.io/badge/base-Arch%20Linux-1793d1)
+![Desktop: COSMIC](https://img.shields.io/badge/desktop-COSMIC-5fafff)
+![Arch: x86__64](https://img.shields.io/badge/arch-x86__64-lightgrey)
 
-- `installer/eigindos-install`: shared backend and fallback text installer. The graphical installer lives in `installer/gui`. UEFI/GPT, 2 GiB ESP at /boot, Btrfs root, Limine, COSMIC and NetworkManager.
-- `installer/packages.txt`: packages pacstrap installs.
-- `branding/`: logo, os-release, issue, motd (applied to the live ISO and installed systems).
-- `overlay/`: files laid over the stock archiso `releng` profile (autostart in `.zlogin`, extra live packages).
-- `bin/prepare-profile`, `bin/build-iso`: build the ISO into `out/` (needs archiso and sudo; heavy, one heavy job at a time on titan).
+</div>
 
-## Installation
+EigindOS is a distribution built on Arch Linux. It ships a graphical installer, the COSMIC desktop with sensible
+defaults, a silent Plymouth boot, and the drivers a machine needs, picked for that machine at install time.
+Everything installs from an offline package repository on the USB stick, so no network is needed during installation.
 
-The installer erases the entire selected drive. It requires a writable, unmounted drive of at least 16 GiB. Back up the drive before installing. Disk encryption and dual boot are unsupported.
+The distribution is called EigindOS, but **the Arch package repositories are not rebranded**: package names, mirrors
+and keyrings are Arch's own, and an installed system updates with `pacman -Syu` from the normal Arch mirrors.
+Branding lives only in EigindOS's own files and packages.
 
-The GUI selects the timezone from language and keyboard. The text interface offers an explicit timezone picker. Atlantic/Reykjavik selects a 24-hour COSMIC clock by default. Eigind Launcher is installed offline and pinned immediately left of COSMIC Store.
+## Contents
 
-For unattended installation, use `eigindos-install --answers FILE --events FILE` with the version 1 fields in `installer/gui/src/core.rs`. Supply both `disk` and `disk_identity` from the same `eigindos-disks --json` result. The identity expires on reboot, reattachment or partition changes. Keep the answers file private. There is no dry-run mode.
+- [Features](#features)
+- [Hardware support](#hardware-support)
+- [Installing](#installing)
+- [Building from source](#building-from-source)
+- [Repository layout](#repository-layout)
+- [Testing](#testing)
+- [Contributing](#contributing)
+- [License](#license)
 
-## Building and testing
+## Features
 
-Build each local package with `makepkg` in its directory under `packages/` before running `bin/build-repo`. The Launcher package checks the published archive digest and seeds a per-user executable on first launch for self-updates. Build the GUI with `cargo build --locked --release` in `installer/gui`, then run `bin/build-iso`.
+- **Offline install.** The ISO carries a complete, signature-checked Arch package repository. Installing takes about a
+  minute and downloads nothing.
+- **Graphical installer** (Rust, `installer/gui`) with a keyboard-driven text installer as fallback
+  (`installer/eigindos-install`). The disk picker refuses mounted, too-small or changed disks.
+- **COSMIC desktop** with a branded greeter, Plymouth splash and Limine boot menu, a keyboard shortcuts guide on first
+  login, Firefox, Thunderbird, Flathub in COSMIC Store, and Eigind Launcher.
+- **Plain, predictable base:** UEFI and GPT, a 2 GiB ESP, a Btrfs root (`noatime,compress=zstd:1`), zram swap,
+  NetworkManager, PipeWire with realtime scheduling (rtkit), and fstrim.
+- **Performance tuning chosen by benchmark** (`bench/`), not by folklore.
 
-Run `python3 tests/test_disks.py`, `bash tests/test-progress.sh`, `bash bench/test-cyclictest.sh` and `cargo test --locked --manifest-path installer/gui/Cargo.toml`. For an end-to-end VM test, use `bin/vm-up usb PATH` with a regular raw image containing the ISO. The VM boots the image as writable USB storage with disposable writes. The installation target is the VM disk.
+## Hardware support
+
+All of Arch's `linux-firmware` is included, plus hardware video decoding (VA-API for Intel and AMD, the GStreamer VA
+decoders) on every install. Some hardware gets extra packages, added only when the installer detects it:
+
+| Hardware | Detected by | What gets installed |
+| --- | --- | --- |
+| NVIDIA GPUs, Turing (RTX 20 / GTX 16) and newer | PCI vendor `10de`, display class | `nvidia-open`, `nvidia-utils`, `libva-nvidia-driver` (Arch) |
+| Intel Macs with the Apple T2 chip | PCI `106b:1801` | `eigindos-t2`: the `linux-t2` kernel, `t2fanrd` fan control, `tiny-dfr` Touch Bar, T2 audio profiles and Apple's Wi-Fi/Bluetooth firmware |
+
+The live USB picks its kernel the same way: on UEFI it boots through GRUB, which reads the firmware's manufacturer and
+starts `linux-t2` on Macs (so the internal keyboard and trackpad work in the installer) and Arch's `linux` everywhere else.
+
+Older NVIDIA cards use the open-source nouveau driver. T2 packages come from the [t2linux](https://t2linux.org)
+project's Arch repository.
+
+## Installing
+
+> [!WARNING]
+> The installer **erases the whole selected drive**. It needs an unmounted drive of at least 16 GiB. Back up first.
+> Disk encryption and dual boot are not supported yet.
+
+1. Build the ISO (see below) or download a release.
+2. Write it to a USB stick (replace `/dev/sdX` with the stick, **not** your system disk; check with `lsblk`):
+
+   ```sh
+   sudo dd if=eigindos-YYYY.MM.DD-x86_64.iso of=/dev/sdX bs=4M oflag=direct conv=fsync status=progress
+   ```
+
+3. Boot from the stick in UEFI mode. On a T2 Mac, first allow booting from external media with no security in the
+   Startup Security Utility (macOS Recovery), then hold <kbd>Option</kbd> at power-on and pick **EFI Boot**.
+4. Follow the installer: language and keyboard, your account, the disk, then **Erase and install**.
+
+### Unattended installs
+
+`eigindos-install --answers FILE --events FILE` installs without prompts using the version 1 fields defined in
+`installer/gui/src/core.rs`. Take `disk` and `disk_identity` from the same `eigindos-disks --json` result; the
+identity expires on reboot, reattachment or partition changes. Keep the answers file private (it holds the password
+hash). There is no dry-run mode.
+
+## Building from source
+
+You need an x86_64 Arch Linux host with about 10 GB free disk space and 4 GB free memory.
+
+```sh
+sudo pacman -S --needed archiso grub base-devel rustup git
+rustup default stable
+git clone https://github.com/olibuijr/eigindos.git && cd eigindos
+```
+
+1. **Build EigindOS's own packages** (each directory under `packages/` with a `PKGBUILD`):
+
+   ```sh
+   for d in cosmic-greeter eigind-launcher eigindos-settings eigindos-shortcuts eigindos-t2; do
+     (cd packages/$d && makepkg -f --nodeps --noconfirm)
+   done
+   ```
+
+2. **Fetch the T2 Mac packages** from t2linux (SHA256-checked against their repository database):
+   `bin/fetch-t2`. Put `apple-bcm-firmware` and `t2bce_audio-alsa-ucm-conf` packages in `packages/apple-t2/`
+   (see [its README](packages/apple-t2/README.md); Apple's firmware is not in this repository).
+3. **Build the offline repository:** `VMDIR=/path/to/workdir bin/build-repo`. It downloads the package closure from
+   Arch's core and extra repositories only, and fails on any package not signed by an Arch key.
+4. **Build the graphical installer:** `cargo build --locked --release --manifest-path installer/gui/Cargo.toml`.
+5. **Build the ISO:** `VMDIR=/path/to/workdir bin/build-iso`. The ISO lands in `out/` (about 3.8 GB, roughly 2 minutes).
+
+## Repository layout
+
+| Path | What it is |
+| --- | --- |
+| `installer/eigindos-install` | Install backend and text installer: writes an archinstall configuration and runs it offline |
+| `installer/gui/` | Graphical installer (Rust, egui), localized in `i18n/` (English, Icelandic) |
+| `installer/packages.txt` | Packages every installed system gets |
+| `installer/repo-packages.txt` | Everything the offline repository carries, including hardware-specific packages |
+| `installer/eigindos-bootmenu` | Rewrites the Limine menu into EigindOS's and applies hardware kernel choices |
+| `packages/` | EigindOS's own packages; forks of Arch packages are named `<name>-eigindos` |
+| `branding/` | Logo, wallpapers, os-release, issue, motd |
+| `overlay/` | Files laid over archiso's `releng` profile for the live system |
+| `bin/` | Build scripts (`build-repo`, `prepare-profile`, `build-iso`, `fetch-t2`) and dev VM helpers (`vm-*`) |
+| `vm/` | QEMU dev VM launcher |
+| `bench/` | Benchmark harness used to decide performance settings |
+| `tests/` | Installer tests |
+
+## Testing
+
+```sh
+python3 tests/test_disks.py
+bash tests/test-progress.sh
+bash bench/test-cyclictest.sh
+cargo test --locked --manifest-path installer/gui/Cargo.toml
+```
+
+For an end-to-end test, boot the ISO in QEMU: `bin/vm-up --restart iso out/<iso>` installs it onto the VM disk like
+real hardware (the VM scripts expect a `VMDIR` work directory; see `vm/run.sh`).
+
+## Contributing
+
+Contributions are welcome: bug reports, hardware reports, fixes and new hardware support. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) for how to set up, what to test and the few project rules.
+
+## License
+
+EigindOS is licensed under the [GNU General Public License v3.0](LICENSE). Packages built from other projects keep their
+own licenses (see each `PKGBUILD`). Arch Linux, COSMIC and t2linux are the work of their respective projects;
+EigindOS is not affiliated with them.
