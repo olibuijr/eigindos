@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Runs the installer from this directory inside the VM console (types the command; the 9p share /host is this repo).
+# Edit on titan, run this again: no ISO build. Extra args are typed before the command, e.g. EIGINDOS_DISK=/dev/vda
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+"$ROOT/bin/vm-type" "clear; mountpoint -q /host || { mkdir -p /host; mount -t 9p -o trans=virtio host /host; }; $*/host/installer/eigindos-install"

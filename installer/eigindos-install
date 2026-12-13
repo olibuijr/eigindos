@@ -1,0 +1,635 @@
+#!/usr/bin/env bash
+# EigindOS installer. A text UI modeled on the Omarchy configurator (centered logo, Tokyo Night colors,
+# keyboard -> timezone -> account -> review -> disk -> install), driving archinstall with Arch repositories
+# and packages only: UEFI + GPT, 2 GiB ESP at /boot, plain btrfs root (no subvolume layout, no snapshots,
+# not encrypted; zstd:1, noatime), Limine with the EigindOS menu, zram swap, NetworkManager.
+# No desktop and no login manager yet (not decided).
+set -Eeuo pipefail
+
+VERSION="0.3.0"
+SHARE=/usr/share/eigindos
+[[ -d $SHARE ]] || SHARE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LOGO="$SHARE/logo.txt"; [[ -f $LOGO ]] || LOGO="$SHARE/branding/logo.txt"
+PKGS="$SHARE/packages.txt"; [[ -f $PKGS ]] || PKGS="$SHARE/installer/packages.txt"
+BRAND="$SHARE/branding"; [[ -d $BRAND ]] || BRAND="$SHARE"
+LOG=/var/log/eigindos-install.log
+WORK=/root/eigindos
+
+# --answers FILE [--events FILE]: unattended install driven by the graphical installer (no prompts, no console screens)
+ANSWERS="" EVENTS="" TERMINAL=0 DISK_TOUCHED=0
+while (( $# )); do
+  case $1 in
+    --answers) ANSWERS=${2:?--answers needs a file}; shift 2 ;;
+    --events) EVENTS=${2:?--events needs a file}; shift 2 ;;
+    *) echo "usage: eigindos-install [--answers FILE [--events FILE]]" >&2; exit 2 ;;
+  esac
+done
+[[ -z $EVENTS || -n $ANSWERS ]] || { echo "--events needs --answers" >&2; exit 2; }
+[[ -z $EVENTS ]] || export EIG_EVENTS=$EVENTS   # the progress engine writes JSON lines to this file instead of drawing
+
+ev_failed() { # ev_failed CODE DISK_TOUCHED: a failed event; the last log lines come on stdin
+  [[ -n $EVENTS ]] || return 0
+  python3 -c 'import json, sys
+print(json.dumps({"type": "failed", "code": int(sys.argv[1]), "disk_touched": sys.argv[2] == "true", "log": [l.rstrip("\n") for l in sys.stdin][-8:]}, ensure_ascii=False))' "$1" "$2" >>"$EVENTS" || true
+}
+die() { # die MESSAGE: stop before the disk is touched
+  echo "eigindos-install: $1" >&2
+  if [[ -n $ANSWERS ]]; then TERMINAL=1; ev_failed 1 false <<<"$1"; fi
+  exit 1
+}
+on_exit() {
+  local rc=$?
+  if [[ -n $ANSWERS ]]; then   # an unexpected stop with no done/failed event written yet
+    if (( rc != 0 && ! TERMINAL )); then
+      { tail -n 8 "$LOG" 2>/dev/null || true; } | ev_failed "$rc" "$([[ $DISK_TOUCHED == 1 ]] && echo true || echo false)"
+    fi
+  else
+    printf '\033[?25h' 2>/dev/null >/dev/tty || true
+  fi
+}
+trap on_exit EXIT
+
+[[ $EUID -eq 0 ]] || die "run as root"
+[[ -d /sys/firmware/efi/efivars ]] || die "EigindOS needs UEFI boot"
+[[ -n $ANSWERS ]] || command -v gum >/dev/null || pacman -Sy --noconfirm gum >/dev/null || die "gum missing"
+mkdir -p "$(dirname "$LOG")"; : >"$LOG"
+
+# --- look: Tokyo Night on the console, a font that draws the logo, Omarchy's gum colors ---
+if [[ -z $ANSWERS && $(tty) == /dev/tty* ]]; then
+  setfont ter-v22b 2>/dev/null || setfont ter-v20b 2>/dev/null || true
+  printf '\033]P01a1b26\033]P1f7768e\033]P29ece6a\033]P3e0af68\033]P47aa2f7\033]P5bb9af7\033]P67dcfff\033]P7a9b1d6'
+  printf '\033]P8414868\033]P9f7768e\033]PA9ece6a\033]PBe0af68\033]PC7aa2f7\033]PDbb9af7\033]PE7dcfff\033]PFc0caf5'
+  printf '\033[0m\033[H\033[2J'
+fi
+export GUM_CHOOSE_SHOW_HELP=false GUM_CONFIRM_SHOW_HELP=false GUM_FILTER_SHOW_HELP=false GUM_INPUT_SHOW_HELP=false
+export GUM_CONFIRM_PROMPT_FOREGROUND=6 GUM_CONFIRM_SELECTED_FOREGROUND=0 GUM_CONFIRM_SELECTED_BACKGROUND=2
+export GUM_CONFIRM_UNSELECTED_FOREGROUND=7 GUM_CONFIRM_UNSELECTED_BACKGROUND=0
+export COLORTERM=${COLORTERM:-yes}
+LOGO_WIDTH=$(awk '{ if (length > max) max = length } END { print max+0 }' "$LOGO")
+
+measure() {
+  local size; size=$(stty size </dev/tty 2>/dev/null || echo "24 80")
+  ROWS=${size% *}; COLS=${size#* }
+  PAD=$(( (COLS - LOGO_WIDTH) / 2 )); (( PAD < 0 )) && PAD=0
+  PADS=$(printf '%*s' "$PAD" '')
+  local p="0 0 0 $PAD"
+  export GUM_CHOOSE_PADDING="$p" GUM_FILTER_PADDING="$p" GUM_INPUT_PADDING="$p" GUM_SPIN_PADDING="$p" GUM_CONFIRM_PADDING="$p"
+}
+# logo and the step's line in one write, so the screen never flashes blank between questions
+screen() {
+  measure
+  # raw escapes: gum drops colors when its output is captured, which drew the logo in the text color
+  local s; s=$'\n'$(sed "s/^/$PADS\x1b[32m/; s/$/\x1b[0m/" "$LOGO")
+  [[ -z ${1:-} ]] || s+=$'\n\n'$(gum style --padding "0 0 0 $PAD" "$1")
+  printf '\033[H%s\033[K\n\033[J' "${s//$'\n'/$'\033[K\n'}" >/dev/tty
+  echo
+}
+say() { gum style --padding "0 0 0 $PAD" "$@"; }
+notice() { screen; gum spin --spinner pulse --title "$1" -- sleep "${2:-2}"; }
+center() { # center ROW TEXT [STYLE]
+  local pad=$(( (COLS - ${#2}) / 2 )); (( pad < 0 )) && pad=0
+  printf '\033[%d;%dH\033[2K%b%s\033[0m' "$1" "$((pad + 1))" "${3:-}" "$2" >/dev/tty
+}
+abort() { screen; say "${1:-Installation stopped. Nothing was changed.}"; exit 1; }
+
+# --- welcome ---
+greeter() {
+  measure
+  local logo_h top; logo_h=$(wc -l <"$LOGO")
+  top=$(( (ROWS - logo_h - 5) / 2 )); (( top < 0 )) && top=0
+  printf '\033[?25l\033[H\033[2J\033[%d;1H' "$((top + 1))" >/dev/tty
+  gum style --foreground 2 --padding "0 0 0 $PAD" "$(<"$LOGO")" >/dev/tty
+  center $((top + logo_h + 2)) "Your own computer, made simple. Arch Linux based."
+  center $((top + logo_h + 4)) "Press Return to Start Install"
+  local key
+  while IFS= read -rsN1 key </dev/tty; do [[ $key == $'\n' || $key == $'\r' ]] && break; done
+  printf '\033[0m\033[H\033[2J\033[?25h' >/dev/tty
+}
+
+# --- the form (same questions and wording as Omarchy's setup form) ---
+LAYOUTS_TSV="$SHARE/layouts.tsv"
+[[ -f $LAYOUTS_TSV ]] || LAYOUTS_TSV="$SHARE/installer/layouts.tsv"
+[[ -f $LAYOUTS_TSV ]] || LAYOUTS_TSV="$(dirname "${BASH_SOURCE[0]}")/layouts.tsv"
+[[ -f $LAYOUTS_TSV ]] || die "layouts.tsv not found"
+DISKS_BIN="$SHARE/eigindos-disks"
+[[ -f $DISKS_BIN ]] || DISKS_BIN="$SHARE/installer/eigindos-disks"
+[[ -f $DISKS_BIN ]] || DISKS_BIN="$(dirname "${BASH_SOURCE[0]}")/eigindos-disks"
+[[ -f $DISKS_BIN ]] || die "eigindos-disks not found"
+language=en   # en or is: the system language (the form has no screen for it; the graphical installer sends it)
+RESERVED='^(root|bin|daemon|mail|ftp|http|nobody|dbus|systemd-.*|tss|uuidd|alpm|git|avahi|cups|lp|polkitd|rtkit|qemu|sddm|greeter)$'
+HOSTNAME_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'   # RFC 1123 label: 1-63 chars, no leading or trailing hyphen
+
+select_layout() { # select_layout LABEL: sets keyboard_label, keyboard (console keymap), xkb_layout, xkb_variant, xkb_options
+  local row latin
+  row=$(L=$1 awk -F'\t' 'NR > 1 && $1 == ENVIRON["L"] { print; exit }' "$LAYOUTS_TSV")
+  [[ -n $row ]] || return 1
+  keyboard_label=$1
+  keyboard=$(cut -f2 <<<"$row"); xkb_layout=$(cut -f3 <<<"$row"); xkb_variant=$(cut -f4 <<<"$row"); latin=$(cut -f5 <<<"$row")
+  xkb_options=""
+  if [[ $latin == 0 ]]; then   # non-Latin layouts get US as a second layout, switched with Alt+Shift
+    xkb_layout+=",us"; xkb_variant+=","; xkb_options="grp:alt_shift_toggle"
+  fi
+}
+prompt_keyboard() {
+  local choice
+  choice=$(tail -n +2 "$LAYOUTS_TSV" | cut -f1 | gum choose --height 10 --selected "${keyboard_label:-Icelandic}" --header "Select keyboard layout") || return 1
+  select_layout "$choice" || return 1
+  loadkeys "$keyboard" 2>/dev/null || true
+}
+prompt_timezone() {
+  local guess zones
+  case $keyboard in is-latin1) guess=Atlantic/Reykjavik ;; *) guess=UTC ;; esac
+  zones=$(timedatectl list-timezones); zones=$(printf '%s\n' "$guess"; grep -vxF -- "$guess" <<<"$zones")
+  timezone=$(gum filter --height 10 --header "Timezone" --placeholder "Filter..." <<<"$zones") || return 1
+  timezone=${timezone:-UTC}
+}
+username_suggestion() { # "Jón Þór" -> jon: first word, lowercase, accents and þ/ð/æ folded to ASCII, only a-z0-9
+  python3 -c '
+import sys, unicodedata
+words = sys.argv[1].lower().split()
+s = words[0] if words else ""
+for a, b in (("þ", "th"), ("ð", "d"), ("æ", "ae"), ("ø", "o")):
+    s = s.replace(a, b)
+s = "".join(c for c in unicodedata.normalize("NFKD", s) if c.isascii() and c.isalnum())
+print(s.lstrip("0123456789")[:32])' "$1"
+}
+prompt_fullname() {
+  while true; do
+    fullname=$(gum input --value "${fullname:-}" --placeholder "Your full name (like Jón Jónsson)" --prompt.foreground="#845DF9" --prompt "Your name> ") || return 1
+    fullname=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$fullname")
+    if [[ -z $fullname ]]; then notice "Please enter your name" 1
+    elif [[ ! $fullname =~ ^[^:[:cntrl:]]{1,200}$ ]]; then notice "The name can't contain a colon or control characters" 1
+    else return 0; fi
+    screen "Let's setup your machine..."
+  done
+}
+prompt_username() {
+  local suggest; suggest=$(username_suggestion "$fullname")
+  while true; do
+    username=$(gum input --value "${username:-$suggest}" --placeholder "Alphanumeric without spaces (like jon)" --prompt.foreground="#845DF9" --prompt "Username> ") || return 1
+    if [[ ! $username =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then notice "Username must be alphanumeric with no spaces" 1
+    elif [[ $username =~ $RESERVED ]]; then notice "Username is reserved for system" 1
+    else return 0; fi
+    screen "Let's setup your machine..."
+  done
+}
+prompt_password() {
+  local confirm
+  while true; do
+    password=$(gum input --password --placeholder "Used for your user and for sudo" --prompt.foreground="#845DF9" --prompt "Password> ") || return 1
+    confirm=$(gum input --password --placeholder "Must match the password you just typed" --prompt.foreground="#845DF9" --prompt "Confirm> ") || return 1
+    if [[ -n $password && $password == "$confirm" ]]; then return 0
+    elif [[ -z $password ]]; then notice "Your password can't be blank!" 1
+    else notice "Passwords didn't match!" 1; fi
+    screen "Let's setup your machine..."
+  done
+}
+prompt_hostname() {
+  local suggest value; suggest=$(hostname_suggestion); value=${hostname_:-$suggest}   # re-asked after "No, change it": keep what was typed
+  while true; do
+    hostname_=$(gum input --value "$value" --placeholder "Letters, digits and hyphens (like $suggest)" --prompt.foreground="#845DF9" --prompt "Computer name> ") || return 1
+    hostname_=${hostname_,,}; hostname_=${hostname_:-$suggest}
+    if [[ $hostname_ =~ $HOSTNAME_RE ]]; then return 0; fi
+    value=$hostname_
+    notice "Use letters, digits and hyphens only (no leading or trailing hyphen)" 1
+    screen "Let's setup your machine..."
+  done
+}
+hardware_name() { # Omarchy's hostname rule: vm for virtual machines, else maker + model
+  local d=/sys/class/dmi/id v m
+  v=$(cat $d/sys_vendor 2>/dev/null || true); m=$(cat $d/product_name 2>/dev/null || true)
+  case "${v,,} ${m,,}" in *qemu*|*virtualbox*|*vmware*|*"virtual machine"*|*kvm*|*bochs*) echo vm; return ;; esac
+  v=$(sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' <<<"${v,,}"); v=${v%%-*}
+  m=$(sed -E 's/\([^)]*\)//g; s/[^a-z0-9]+//g' <<<"${m,,}")
+  echo "${v:0:12}${m:+-${m:0:16}}"
+}
+hostname_suggestion() { # "$username-$(hardware_name)" made into a valid RFC 1123 label (underscores become hyphens)
+  local s; s=$(sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' <<<"$username-$(hardware_name)")
+  s=${s:0:63}; echo "${s%-}"
+}
+user_step() {
+  while true; do
+    screen "Let's setup your machine..."
+    prompt_keyboard || abort
+    prompt_timezone || abort
+    prompt_fullname || abort
+    prompt_username || abort
+    prompt_password || abort
+    prompt_hostname || abort
+    screen
+    printf 'Field\tValue\nKeyboard\t%s\nTimezone\t%s\nName\t%s\nUsername\t%s\nPassword\t%s\nHostname\t%s\n' \
+      "$keyboard_label" "$timezone" "$fullname" "$username" "$(printf "%${#password}s" | tr ' ' '*')" "$hostname_" |
+      gum table -s $'\t' -p | sed "s/^/$PADS/"
+    echo
+    gum confirm --affirmative "Yes" --negative "No, change it" "Does this look right?" && return 0
+  done
+}
+disk_rows() { # one line per installable disk: "model · size · contents", device, "model (size, contents)" for the confirmation
+  python3 "$DISKS_BIN" --json | python3 -c '
+import json, sys
+for d in json.load(sys.stdin):
+    c = d["contents"]
+    what = {"Empty": "empty", "Data": "contains data"}.get(c, "contains " + c)
+    label = " · ".join(filter(None, (d["path"], d["model"], d["serial"])))
+    print("%s · %s · %s\t%s\t%s (%s, %s)\t%s" % (label, d["size"], c, d["path"], label, d["size"], what, d["identity"]))'
+}
+disk_step() {
+  local rows=() label path phrase choice token; declare -A phrases=() tokens=()
+  while IFS=$'\t' read -r label path phrase token; do
+    rows+=("$label"$'\t'"$path"); phrases[$path]=$phrase; tokens[$path]=$token
+  done < <(disk_rows)
+  [[ ${#rows[@]} -gt 0 ]] || abort "No available disk found. Use an unmounted, writable disk of at least 16 GiB."
+  while true; do
+    screen "Let's select where to install EigindOS..."
+    choice=$(printf '%s\n' "${rows[@]}" | gum choose --label-delimiter $'\t' --header "Select install disk") || abort
+    disk=$choice; disk_identity=${tokens[$disk]}
+    screen
+    say --foreground 3 "Everything on this disk will be erased."
+    echo
+    gum confirm --default=false --affirmative "Yes, install" --negative "Back" "Erase ${phrases[$disk]} and install EigindOS?" && return 0
+  done
+}
+
+# --- answers file (the graphical installer): validate everything the form would have asked ---
+check_target() {
+  python3 "$DISKS_BIN" --check "$disk" "$disk_identity" ||
+    die "Disk changed or is no longer available. Select the target again (unmounted, writable, at least 16 GiB)."
+}
+
+load_answers() {
+  [[ -r $ANSWERS ]] || die "cannot read the answers file $ANSWERS"
+  local out kb enc
+  out=$(python3 - "$ANSWERS" <<'PY'
+import json, sys
+def err(m):
+    print("ERR\x1f" + m); sys.exit(0)
+try:
+    a = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception as e:
+    err("cannot parse the answers file: %s" % e)
+if not isinstance(a, dict) or a.get("version") != 1:
+    err("answers: unsupported or missing version")
+vals = []
+for k in ("language", "keyboard", "timezone", "fullname", "username", "password_hash", "hostname", "disk", "disk_identity"):
+    v = a.get(k)
+    if not isinstance(v, str) or not v:
+        err("answers: missing or empty field " + k)
+    if any(c in v for c in "\x00\x1f\n\r"):
+        err("answers: bad character in " + k)
+    vals.append(v)
+enc = a.get("encrypt", False)
+if not isinstance(enc, bool):
+    err("answers: encrypt must be true or false")
+vals.append("true" if enc else "false")
+print("\x1f".join(vals))
+PY
+) || die "cannot read the answers file"
+  [[ $out != ERR$'\x1f'* ]] || die "${out#ERR$'\x1f'}"
+  IFS=$'\x1f' read -r language kb timezone fullname username password_hash hostname_ disk disk_identity enc <<<"$out"
+  [[ $language == is || $language == en ]] || die "answers: language must be is or en"
+  select_layout "$kb" || die "answers: unknown keyboard layout: $kb"
+  [[ $timezone =~ ^[A-Za-z0-9_+/-]+$ && $timezone != *..* && -e /usr/share/zoneinfo/$timezone ]] || die "answers: unknown timezone: $timezone"
+  [[ -n ${fullname//[[:space:]]/} && $fullname =~ ^[^:[:cntrl:]]{1,200}$ ]] || die "answers: invalid fullname"
+  [[ $username =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "answers: invalid username"
+  [[ ! $username =~ $RESERVED ]] || die "answers: username is reserved for the system"
+  hostname_=${hostname_,,}
+  [[ $hostname_ =~ $HOSTNAME_RE ]] || die "answers: invalid hostname"
+  [[ $password_hash =~ ^\$6\$[^[:space:]:]+$ ]] || die "answers: password_hash must be a sha512-crypt hash (\$6\$...)"
+  [[ -b $disk ]] || die "answers: $disk is not a block device"
+  check_target
+  [[ $enc == false ]] || die "answers: disk encryption is not supported yet"
+}
+
+# the clock on the live medium can be far in the past (no RTC, no network yet), which makes signatures and certificates "not yet valid"
+fix_clock() {
+  local ref="" f now; now=$(date +%s)
+  if [[ -r ${OFFLINE_REPO%/*}/build-epoch ]]; then
+    ref=$(<"${OFFLINE_REPO%/*}/build-epoch")
+  fi
+  if [[ ! $ref =~ ^[0-9]+$ && -r $OFFLINE_REPO/core.db ]]; then   # older media
+    ref=$(find "${OFFLINE_REPO%/*}" -type f -printf '%T@\n' 2>/dev/null | sort -n | tail -n 1) || true
+    ref=${ref%.*}
+  fi
+  if [[ -z $ref ]]; then   # no offline repo: the ISO build date
+    for f in /usr/lib/os-release /etc/os-release; do
+      if [[ -e $f ]]; then ref=$(stat -c %Y "$f"); break; fi
+    done
+  fi
+  if [[ $ref =~ ^[0-9]+$ ]] && (( now < ref )); then
+    date -s "@$ref" >/dev/null 2>&1 && echo "clock was behind the install medium: set to $(date -u '+%F %T') UTC" >>"$LOG"
+  fi
+  return 0
+}
+
+if [[ -n $ANSWERS ]]; then
+  load_answers
+else
+  greeter
+  user_step
+  disk_step
+  check_target
+  password_hash=$(openssl passwd -6 -stdin <<<"$password"); password=""
+fi
+
+# --- packages: from the offline repository on the install medium when there is one (no downloads) ---
+OFFLINE_REPO=/run/eigindos/repo/x86_64
+fix_clock
+[[ -z $EVENTS ]] || printf '{"type":"progress","pm":0,"label":"Preparing the installation","phase":"prepare"}\n' >>"$EVENTS"
+if [[ -r $OFFLINE_REPO/core.db ]]; then
+  OFFLINE=1
+  systemctl stop reflector.service archlinux-keyring-wkd-sync.timer archlinux-keyring-wkd-sync.service 2>/dev/null || true
+  echo "Server = file://$OFFLINE_REPO" >/etc/pacman.d/mirrorlist
+  # EigindOS's own packages (patched cosmic-greeter, ...) come first; unsigned for now, so only this repo allows that
+  if [[ -r ${OFFLINE_REPO%/*}/eigindos/eigindos.db ]] && ! grep -q '^\[eigindos\]' /etc/pacman.conf; then
+    sed -i "0,/^\[core\]/s||[eigindos]\nSigLevel = Optional TrustAll\nServer = file://${OFFLINE_REPO%/*}/eigindos\n\n[core]|" /etc/pacman.conf
+  fi
+  pacman -Sy --noconfirm --needed archlinux-keyring >>"$LOG" 2>&1 || true   # newer keys for newer packages
+fi
+
+# --- install ---
+[[ -n $ANSWERS ]] || screen "Installing EigindOS..."
+STARTED=$(date +%s)
+mkdir -p "$WORK"; chmod 700 "$WORK"
+DISK=$disk HOSTNAME_=$hostname_ EIGINDOS_TIMEZONE=$timezone EIGINDOS_KEYMAP=$keyboard USERNAME=$username
+mapfile -t EXTRA < <(grep -vE '^\s*(#|$)' "$PKGS")
+# Hardware-specific packages, only for the machine being installed (all of them are in the offline repo).
+pci_has() {   # pci_has VENDOR [DEVICE] [CLASS-PREFIX] [MIN-DEVICE]: a PCI device matching all given fields exists
+  local d
+  for d in /sys/bus/pci/devices/*; do
+    [[ $(<"$d/vendor") == "$1" ]] || continue
+    [[ -z ${2:-} || $(<"$d/device") == "$2" ]] || continue
+    [[ -z ${3:-} || $(<"$d/class") == "$3"* ]] || continue
+    [[ -z ${4:-} ]] || (( $(<"$d/device") >= $4 )) || continue
+    return 0
+  done
+  return 1
+}
+HW_SERVICES=()
+if pci_has 0x106b 0x1801; then   # Apple T2 bridge: linux-t2, T2 audio, fans, Touch Bar, Wi-Fi/Bluetooth firmware
+  EXTRA+=(eigindos-t2); HW_SERVICES+=(t2fanrd.service tiny-dfr.service)
+fi
+if pci_has 0x10de "" 0x03 0x1e00; then   # NVIDIA GPU, Turing (device 0x1e00) or newer: the open kernel modules
+  EXTRA+=(nvidia-open nvidia-utils libva-nvidia-driver)
+fi
+EIG_DISK=$DISK EIG_HOST=$HOSTNAME_ EIG_TZ=$EIGINDOS_TIMEZONE EIG_KEYMAP=$EIGINDOS_KEYMAP EIG_USER=$USERNAME \
+EIG_HASH=$password_hash EIG_FULLNAME=$fullname EIG_LANG=$language \
+EIG_XKB_LAYOUT=$xkb_layout EIG_XKB_VARIANT=$xkb_variant EIG_XKB_OPTIONS=$xkb_options \
+EIG_PKGS=$(printf '%s\n' "${EXTRA[@]}") EIG_SERVICES="${HW_SERVICES[*]}" EIG_BRAND=$BRAND EIG_WORK=$WORK \
+EIG_INSTALLER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" \
+python3 - <<'PY'
+import base64, json, os, shlex, subprocess
+E = os.environ
+XKB_LAYOUT, XKB_VARIANT, XKB_OPTIONS = E["EIG_XKB_LAYOUT"], E["EIG_XKB_VARIANT"], E["EIG_XKB_OPTIONS"]
+LANG = "is_IS.UTF-8" if E["EIG_LANG"] == "is" else "en_US.UTF-8"
+disk = E["EIG_DISK"]
+mib, gib = 1024**2, 1024**3
+size = int(subprocess.check_output(["lsblk", "-bdno", "SIZE", disk]).split()[0]) // mib * mib
+boot_start, boot_size = mib, 2 * gib
+main_start = boot_start + boot_size
+main_size = size - main_start - mib  # leave room for the backup GPT
+B = lambda v: {"sector_size": {"unit": "B", "value": 512}, "unit": "B", "value": v}
+ESP_ID, ROOT_ID = "ea21d3f2-82bb-49cc-ab5d-6f81ae94e18d", "8c2c2b92-1070-455d-b76a-56263bab24aa"
+
+def put_bytes(path, raw, mode="644"):
+    data = base64.b64encode(raw).decode()
+    return f"install -d {os.path.dirname(path)} && echo {data} | base64 -d > {path} && chmod {mode} {path}"
+
+def put(path, src, mode="644", base=E["EIG_BRAND"]):
+    return put_bytes(path, open(os.path.join(base, src), "rb").read(), mode)
+
+def put_text(path, text, mode="644"):
+    return put_bytes(path, text.encode(), mode)
+
+THEME = "/usr/share/plymouth/themes/eigindos"
+PLYMOUTH_THEME = """[Plymouth Theme]
+Name=EigindOS
+Description=EigindOS boot splash
+ModuleName=two-step
+
+[two-step]
+Font=Cantarell 12
+TitleFont=Cantarell Light 30
+ImageDir=/usr/share/plymouth/themes/eigindos
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.382
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.382
+HorizontalAlignment=.5
+VerticalAlignment=.75
+WatermarkHorizontalAlignment=.5
+WatermarkVerticalAlignment=.5
+Transition=none
+TransitionDuration=0.0
+BackgroundStartColor=0x1a1b26
+BackgroundEndColor=0x1a1b26
+ProgressBarBackgroundColor=0x606060
+ProgressBarForegroundColor=0xffffff
+MessageBelowAnimation=true
+UseFirmwareBackground=false
+
+[boot-up]
+UseEndAnimation=false
+[shutdown]
+UseEndAnimation=false
+[reboot]
+UseEndAnimation=false
+"""
+# DeviceScale=1: the logo is 570x100 physical pixels on every screen (the graphical installer draws it the same way)
+PLYMOUTHD_CONF = "[Daemon]\nTheme=eigindos\nShowDelay=0\nDeviceTimeout=8\nDeviceScale=1\n"
+# First boot: the marker /var/lib/eigindos/first-boot (user name) is consumed at boot, before the greeter starts, so a
+# crash or power cut before the first login never leaves autologin armed. /run is tmpfs: the next boot is the normal greeter.
+FIRST_BOOT_UNIT = """[Unit]
+Description=EigindOS first boot autologin (one time)
+ConditionPathExists=/var/lib/eigindos/first-boot
+Before=cosmic-greeter.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/eigindos/first-boot
+
+[Install]
+WantedBy=multi-user.target
+"""
+FIRST_BOOT_SCRIPT = r"""#!/bin/sh
+# delete the marker first, then arm a one-time greetd config (in /run) that logs the user in
+set -eu
+m=/var/lib/eigindos/first-boot
+u=$(head -n1 "$m" | tr -d '[:space:]')
+rm -f "$m"
+case "$u" in ""|*[!A-Za-z0-9._-]*) exit 0 ;; esac
+install -d -m 755 /run/eigindos
+{ cat /etc/greetd/cosmic-greeter.toml; printf '\n[initial_session]\ncommand = "start-cosmic"\nuser = "%s"\n' "$u"; } >/run/eigindos/greetd.toml.new
+mv /run/eigindos/greetd.toml.new /run/eigindos/greetd.toml
+"""
+# greetd restarts (Restart=always) must not log in again: the armed config is renamed before it is used
+GREETD_START_SCRIPT = r"""#!/bin/sh
+c=/etc/greetd/cosmic-greeter.toml
+if [ -f /run/eigindos/greetd.toml ]; then
+  mv /run/eigindos/greetd.toml /run/eigindos/greetd.used && c=/run/eigindos/greetd.used
+fi
+exec greetd --config "$c"
+"""
+# Keeps the splash up until the greeter draws: the packaged unit waits for plymouth-quit-wait, which flashes the text console.
+GREETER_UNIT = """[Unit]
+Description=COSMIC Greeter
+After=systemd-user-sessions.service plymouth-start.service cosmic-greeter-daemon.service
+After=getty@tty1.service
+Conflicts=getty@tty1.service plymouth-quit.service
+Wants=cosmic-greeter-daemon.service
+OnFailure=plymouth-quit.service
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/plymouth deactivate
+ExecStart=/usr/lib/eigindos/greetd-start
+ExecStartPost=-/usr/bin/plymouth quit --retain-splash
+IgnoreSIGPIPE=no
+SendSIGHUP=yes
+TimeoutStopSec=30s
+KeyringMode=shared
+Restart=always
+RestartSec=1
+StartLimitBurst=5
+StartLimitInterval=30
+
+[Install]
+Alias=display-manager.service
+"""
+# plymouth goes right after systemd (or udev) in the initramfs HOOKS; fail loudly if neither exists
+HOOKS_CMD = r"""f=/etc/mkinitcpio.conf; if ! grep -Eq '^HOOKS=.*[ (]plymouth[ )]' $f; then if grep -Eq '^HOOKS=.*[ (]systemd[ )]' $f; then sed -i -E '/^HOOKS=/ s/([ (])systemd([ )])/\1systemd plymouth\2/' $f; elif grep -Eq '^HOOKS=.*[ (]udev[ )]' $f; then sed -i -E '/^HOOKS=/ s/([ (])udev([ )])/\1udev plymouth\2/' $f; else echo 'eigindos: no systemd or udev hook in mkinitcpio.conf HOOKS' >&2; exit 1; fi; fi; grep -Eq '^HOOKS=.*[ (]plymouth[ )]' $f || { echo 'eigindos: failed to add plymouth hook' >&2; exit 1; }; grep -Eq '^HOOKS=.*[ (]kms[ )]' $f || sed -i -E '/^HOOKS=/ s/([ (])block([ )])/\1kms block\2/' $f"""
+
+XORG_KEYBOARD = 'Section "InputClass"\n    Identifier "system-keyboard"\n    MatchIsKeyboard "on"\n    Option "XkbLayout" "%s"\n' % XKB_LAYOUT
+if XKB_VARIANT.strip(","):
+    XORG_KEYBOARD += '    Option "XkbVariant" "%s"\n' % XKB_VARIANT
+if XKB_OPTIONS:
+    XORG_KEYBOARD += '    Option "XkbOptions" "%s"\n' % XKB_OPTIONS
+XORG_KEYBOARD += "EndSection\n"
+
+# Run inside the target after the bootloader is installed. Only our own files are branded; repos,
+# package names, kernel and bootloader file names stay Arch.
+custom = [
+    put("/usr/lib/os-release", "os-release"),
+    put("/etc/issue", "issue"),
+    put("/etc/motd", "motd"),
+    "sed -i 's|^#NoUpgrade.*|NoUpgrade = usr/lib/os-release|' /etc/pacman.conf",
+    put("/usr/local/bin/eigindos-bootmenu", "eigindos-bootmenu", "755", E["EIG_INSTALLER"]),
+    "/usr/local/bin/eigindos-bootmenu",
+    # pacstrap copied the live mirrorlist (the offline repo): give the installed system the normal Arch mirrors
+    "printf 'Server = https://geo.mirror.pkgbuild.com/%s/os/%s\\nServer = https://mirror.rackspace.com/archlinux/%s/os/%s\\n' '$repo' '$arch' '$repo' '$arch' > /etc/pacman.d/mirrorlist",
+    # the offline repo's sync databases were copied in and are newer than the mirrors', so pacman -Sy would keep them: drop them
+    "rm -f /var/lib/pacman/sync/*.db /var/lib/pacman/sync/*.db.sig",
+    # zram sizing comes from eigindos-settings (/usr/lib/systemd/zram-generator.conf); archinstall's /etc copy would override it
+    "rm -f /etc/systemd/zram-generator.conf",
+    # the [eigindos] repo exists only on the install medium; drop it so pacman -Sy works (until EigindOS hosts a signed repo)
+    "sed -i '/^\\[eigindos\\]$/,/^$/d' /etc/pacman.conf",
+    # silent boot: Plymouth theme, initramfs hook, greeter that hands over from the splash
+    f"install -d {THEME} && cp -a /usr/share/plymouth/themes/spinner/. {THEME}/ && rm -f {THEME}/spinner.plymouth",
+    put("/usr/share/plymouth/themes/eigindos/watermark.png", "logo.png"),
+    put_text("/usr/share/plymouth/themes/eigindos/eigindos.plymouth", PLYMOUTH_THEME),
+    put_text("/etc/plymouth/plymouthd.conf", PLYMOUTHD_CONF),
+    HOOKS_CMD,
+    put_text("/etc/systemd/system/cosmic-greeter.service", GREETER_UNIT),
+    put_text("/usr/lib/eigindos/greetd-start", GREETD_START_SCRIPT, "755"),
+    put_text("/usr/lib/eigindos/first-boot", FIRST_BOOT_SCRIPT, "755"),
+    put_text("/etc/systemd/system/eigindos-first-boot.service", FIRST_BOOT_UNIT),
+    "install -d /var/lib/eigindos && echo %s > /var/lib/eigindos/first-boot" % shlex.quote(E["EIG_USER"]),
+    "systemctl enable eigindos-first-boot.service",
+    # archinstall enables "services" before these commands run: re-enable so the symlinks follow the /etc unit
+    # the graphical keyboard layout (login screen and desktop) is the one chosen in the form (xkb names from layouts.tsv)
+    put_text("/etc/X11/xorg.conf.d/00-keyboard.conf", XORG_KEYBOARD),
+    # COSMIC per-user defaults: seeded in /etc/skel for new users and copied to the user created above
+    put_text("/etc/skel/.config/cosmic/com.system76.CosmicComp/v1/xkb_config", '(rules: "", model: "pc105", layout: "%s", variant: "%s", options: %s, repeat_delay: 600, repeat_rate: 25)' % (XKB_LAYOUT, XKB_VARIANT, 'Some("%s")' % XKB_OPTIONS if XKB_OPTIONS else "None")),
+    put_text("/etc/skel/.config/cosmic/com.system76.CosmicBackground/v1/all", '(\n    output: "all",\n    source: Path("/usr/share/backgrounds/eigindos/dettifoss.png"),\n    filter_by_theme: false,\n    rotation_frequency: 3600,\n    transition_duration: 500,\n    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)\n'),
+    # Seed the user's clock preference once. COSMIC Settings can change it later.
+    *([put_text("/etc/skel/.config/cosmic/com.system76.CosmicAppletTime/v1/military_time", "true\n")]
+      if E["EIG_TZ"] == "Atlantic/Reykjavik" else []),
+    # dock pins: COSMIC's defaults plus Thunderbird right of Firefox (every pinned app must be installed, or the dock shows a dead grey gear)
+    put_text("/etc/skel/.config/cosmic/com.system76.CosmicAppList/v1/favorites", "[\n    \"firefox\",\n    \"org.mozilla.Thunderbird\",\n    \"com.system76.CosmicFiles\",\n    \"com.system76.CosmicEdit\",\n    \"com.system76.CosmicTerm\",\n    \"eigind-launcher\",\n    \"com.system76.CosmicStore\",\n    \"com.system76.CosmicSettings\",\n]\n"),
+    # COSMIC Store: register Flathub system-wide from the file Arch's flatpak ships (offline-safe: it carries the signing key)
+    "flatpak remote-add --system --if-not-exists flathub /usr/share/flatpak/remotes.d/flathub.flatpakrepo",
+    # the account's real name (may hold Icelandic letters: quoted for the shell)
+    "usermod -c %s %s" % (shlex.quote(E["EIG_FULLNAME"]), shlex.quote(E["EIG_USER"])),
+    "cp -rT /etc/skel/.config /home/%s/.config && chown -R %s: /home/%s/.config" % ((os.environ["EIG_USER"],) * 3),
+    "systemctl reenable cosmic-greeter.service",
+    "mkinitcpio -P",
+]
+
+if LANG != "en_US.UTF-8":   # the system language is the chosen one; keep en_US available too
+    custom.insert(3, "sed -i 's/^#\\(en_US.UTF-8 UTF-8\\)/\\1/' /etc/locale.gen && locale-gen")
+
+config = {
+    "archinstall-language": "English",
+    "script": "guided",
+    "bootloader_config": {"bootloader": "Limine", "uki": False, "removable": False},
+    "disk_config": {
+        "config_type": "default_layout",
+        "device_modifications": [{
+            "device": disk, "wipe": True,
+            "partitions": [
+                {"btrfs": [], "dev_path": None, "flags": ["boot", "esp"], "fs_type": "fat32", "mount_options": [],
+                 "mountpoint": "/boot", "obj_id": ESP_ID, "size": B(boot_size), "start": B(boot_start),
+                 "status": "create", "type": "primary"},
+                {"btrfs": [], "dev_path": None, "flags": [], "fs_type": "btrfs",
+                 "mount_options": ["noatime", "compress=zstd:1"], "mountpoint": "/", "obj_id": ROOT_ID, "size": B(main_size), "start": B(main_start),
+                 "status": "create", "type": "primary"},
+            ],
+        }],    },
+    "hostname": E["EIG_HOST"],
+    "kernels": ["linux"],
+    "locale_config": {"kb_layout": E["EIG_KEYMAP"], "sys_enc": "UTF-8", "sys_lang": LANG},
+    "network_config": {"type": "nm"},
+    "ntp": True,
+    "pacman_config": {"color": True, "parallel_downloads": 8},
+    "packages": [p for p in E["EIG_PKGS"].split("\n") if p],
+    "services": ["fstrim.timer", "cosmic-greeter.service", "bluetooth.service", "sshd.service"] + E.get("EIG_SERVICES", "").split(),
+    "swap": {"enabled": True, "algorithm": "zstd"},
+    "timezone": E["EIG_TZ"],
+    "custom_commands": custom,
+}
+creds = {
+    "users": [{"username": E["EIG_USER"], "enc_password": E["EIG_HASH"], "sudo": True, "groups": []}],
+}
+w = E["EIG_WORK"]
+json.dump(config, open(f"{w}/user_configuration.json", "w"), indent=2)
+open(f"{w}/cc_total", "w").write(str(len(custom)))
+fd = os.open(f"{w}/user_credentials.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump(creds, f)
+PY
+
+args=(--config "$WORK/user_configuration.json" --creds "$WORK/user_credentials.json" --silent)
+[[ ${OFFLINE:-0} == 1 ]] && args+=(--offline --skip-ntp --skip-wkd)
+# Omarchy-style progress: the logo fills under a percentage, a status line and tips (no raw log on screen)
+PROGRESS="$SHARE/eigindos-progress"; [[ -r $PROGRESS ]] || PROGRESS="$SHARE/installer/eigindos-progress"
+EIG_LOGO=$LOGO
+EIG_CC_TOTAL=$(<"$WORK/cc_total")  # custom commands in the archinstall config above (counted by the Python block)
+# shellcheck source=installer/eigindos-progress
+source "$PROGRESS"
+rc=0
+check_target
+DISK_TOUCHED=1
+eig_progress_run "$LOG" archinstall "${args[@]}" || rc=$?
+shred -u "$WORK/user_credentials.json" 2>/dev/null || rm -f "$WORK/user_credentials.json"
+if (( rc != 0 )); then
+  TERMINAL=1
+  if [[ -n $ANSWERS && -z $EVENTS ]]; then tail -n 8 "$LOG" >&2; else eig_progress_failed "$LOG" "$rc"; fi
+  exit 1
+fi
+if mountpoint -q /mnt; then
+  # big branding files go straight onto the target (too large for archinstall custom_commands, which are logged)
+  install -Dm644 "$BRAND/wallpapers/eigindos-dettifoss.png" /mnt/usr/share/backgrounds/eigindos/dettifoss.png
+  install -Dm644 "$BRAND/wallpapers/CREDITS.md" /mnt/usr/share/backgrounds/eigindos/CREDITS.md
+  mkdir -p /mnt/var/log && cp "$LOG" /mnt/var/log/eigindos-install.log
+  cp /var/log/archinstall/install.log /mnt/var/log/eigindos-archinstall.log 2>/dev/null || true
+  sync; umount -R /mnt
+fi
+
+# --- finish ---
+took=$(( $(date +%s) - STARTED ))
+TERMINAL=1
+if [[ -n $ANSWERS ]]; then   # the graphical installer shows its own Done screen and reboots itself
+  [[ -z $EVENTS ]] || eig_progress_done "Installed EigindOS in $((took / 60))m $((took % 60))s" "You can now remove the install medium" || true
+  exit 0
+fi
+eig_progress_done "Installed EigindOS in $((took / 60))m $((took % 60))s" "You can now remove the install medium" && systemctl reboot

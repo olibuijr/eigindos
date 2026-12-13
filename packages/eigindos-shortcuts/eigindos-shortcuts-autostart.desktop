@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Keyboard Shortcuts
+Comment=Show the EigindOS keyboard shortcuts guide on first login
+Exec=eigindos-shortcuts --first-login
+Icon=preferences-desktop-keyboard
+Terminal=false
+Type=Application
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=COSMIC;

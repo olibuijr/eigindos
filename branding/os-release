@@ -1,0 +1,7 @@
+NAME="EigindOS"
+PRETTY_NAME="EigindOS"
+ID=eigindos
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;5;75"
+HOME_URL="https://apps.olibuijr.com"

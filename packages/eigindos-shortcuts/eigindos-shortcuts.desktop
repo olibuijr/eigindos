@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Keyboard Shortcuts
+Comment=Learn the EigindOS keyboard shortcuts
+Exec=eigindos-shortcuts
+Icon=preferences-desktop-keyboard
+Terminal=false
+Type=Application
+Categories=Settings;Utility;
+StartupWMClass=eigindos-shortcuts

@@ -1,0 +1,25 @@
+# Maintainer: EigindOS
+# Built on titan with: PATH=/usr/bin:$HOME/.cargo/bin makepkg -f --nodeps
+pkgname=eigindos-shortcuts
+pkgver=0.1.0
+pkgrel=3
+pkgdesc="Keyboard shortcuts guide for EigindOS, shown on first login"
+arch=(x86_64)
+license=(MIT)
+depends=(gcc-libs glibc libxkbcommon wayland libglvnd)
+makedepends=(cargo)
+options=(!lto)
+source=()
+
+build() {
+  # PKGBUILD sits next to Cargo.toml and src/, no lockfile is required.
+  cargo build --release \
+    --manifest-path "$startdir/Cargo.toml" \
+    --target-dir "$srcdir/target"
+}
+
+package() {
+  install -Dm755 "$srcdir/target/release/eigindos-shortcuts" "$pkgdir/usr/bin/eigindos-shortcuts"
+  install -Dm644 "$startdir/eigindos-shortcuts.desktop" "$pkgdir/usr/share/applications/eigindos-shortcuts.desktop"
+  install -Dm644 "$startdir/eigindos-shortcuts-autostart.desktop" "$pkgdir/etc/xdg/autostart/eigindos-shortcuts.desktop"
+}

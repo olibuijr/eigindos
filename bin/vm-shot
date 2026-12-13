@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Screenshot of the dev VM screen as PNG (prints the path): vm-shot [OUT.png]
+# Uses the automation VNC server on titan's localhost (127.0.0.1:5912, no password; see vm/run.sh), so it never
+# competes with the owner's viewer on 5902. QMP screendump has "no surface" with the virgl display.
+out=${1:-/tmp/eigindos-shot.png}
+cd /tmp && timeout 20 uvx -q --from vncdotool vncdo -s 127.0.0.1::5912 capture "$out" >/dev/null 2>&1 && echo "$out"

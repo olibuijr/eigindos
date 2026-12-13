@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Starts the dev VM, sets the VNC password and opens the view-only viewer on the mac laptop (workspace 3).
+#   vm-up [install|iso|usb|disk]   install (default): boot the Arch live system to run the installer; iso: boot the release
+#                          ISO (vm-up iso [PATH]; PATH is remembered in $VMDIR/iso-path, default $VMDIR/eigindos.iso); disk: boot EigindOS
+#   vm-up --restart MODE   stop a running VM first
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+VMDIR=${VMDIR:-/mnt/akurai/home/olibuijr/vms/eigindos}
+restart=0; [[ ${1:-} == --restart ]] && { restart=1; shift; }
+MODE=${1:-install}
+[[ $MODE == install || $MODE == iso || $MODE == usb || $MODE == disk ]] || { echo "mode must be install, iso, usb or disk" >&2; exit 2; }
+if [[ ( $MODE == iso || $MODE == usb ) && -n ${2:-} ]]; then
+  [[ -r $2 ]] || { echo "no such ISO: $2" >&2; exit 2; }
+  realpath "$2" >"$VMDIR/iso-path"
+fi
+if (( restart )) && systemctl --user is-active -q eigindos-vm; then
+  systemctl --user stop eigindos-vm; sleep 1
+fi
+echo "$MODE" >"$VMDIR/mode"
+if [[ $MODE == install ]]; then
+  [[ -f $VMDIR/live/arch/boot/x86_64/vmlinuz-linux ]] || (cd "$VMDIR" && mkdir -p live &&
+    bsdtar -xf archlinux-x86_64.iso -C live arch/boot/x86_64/vmlinuz-linux arch/boot/x86_64/initramfs-linux.img 'loader/entries/*')
+  # bootstrap run by the live system's automated_script (script= boot parameter): no typing over VNC
+  cat >"$VMDIR/bootstrap.sh" <<EOF
+#!/bin/bash
+# loading screen first (boot messages went to tty2): Tokyo Night colors, centered
+setfont ter-v22b 2>/dev/null
+printf '\033]P01a1b26\033]P29ece6a\033]P7a9b1d6\033]P8414868\033[0m\033[?25l\033[H\033[2J'
+read -r rows cols < <(stty size)
+msg="EigindOS  ·  Installer loading"
+printf '\033[%d;%dH\033[32m%s\033[90m ...\033[0m' \$((rows / 2)) \$(( (cols - \${#msg} - 4) / 2 )) "\$msg"
+mkdir -p /host && mount -t 9p -o trans=virtio,ro host /host
+# offline package repository (the release ISO will carry the same folder): no downloads during install
+mkdir -p /run/eigindos/repo && mount -t 9p -o trans=virtio,version=9p2000.L,ro,msize=524288 repo /run/eigindos/repo
+install -d -m700 /root/.ssh && printf '%s\n' "$(cat ~/.ssh/id_ed25519.pub)" >/root/.ssh/authorized_keys
+systemctl start sshd
+# like the installer ISO will: the graphical installer in a sway kiosk on tty1; the text installer is the fallback
+GUI=/host/installer/gui/target/release/eigindos-installer
+if [[ -x \$GUI ]] && ! grep -qw vmui=tui /proc/cmdline; then
+  printf '[options]\nArchitecture = auto\nSigLevel = Required DatabaseOptional\n[core]\nServer = file:///run/eigindos/repo/x86_64\n[extra]\nServer = file:///run/eigindos/repo/x86_64\n' >/run/eigindos/live-pacman.conf
+  pacman --config /run/eigindos/live-pacman.conf -Sy --noconfirm --needed archlinux-keyring >/dev/null 2>&1
+  if pacman --config /run/eigindos/live-pacman.conf -S --noconfirm --needed \$(sed 's/#.*//' /host/installer/live-packages.txt) >/run/eigindos/live-pacman.log 2>&1; then
+    mkdir -p /root/.config/sway
+    cat >/root/.config/sway/config <<SWAY
+output * bg #1a1b26 solid_color
+default_border none
+default_floating_border none
+input type:keyboard xkb_layout is
+for_window [app_id="eigindos-installer"] fullscreen enable
+exec "EIG_INSTALLER_DIR=/host/installer EIG_QA=1 \$GUI >/run/eigindos/gui.log 2>&1; swaymsg exit"
+SWAY
+    printf '\033[H\033[2J'
+    sway >/run/eigindos/sway.log 2>&1 && grep -q '"type":"done"' /run/eigindos/events.jsonl 2>/dev/null && exit 0
+  fi
+fi
+exec /host/installer/eigindos-install
+EOF
+fi
+if ! systemctl --user is-active -q eigindos-vm; then
+  avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+  (( avail >= 5500 )) || { echo "only ${avail} MiB available, a VM needs 5500+" >&2; exit 1; }
+  systemctl --user reset-failed eigindos-vm 2>/dev/null || true
+  systemd-run --user --unit=eigindos-vm "$ROOT/vm/run.sh"
+  sleep 3
+fi
+printf '{"execute":"qmp_capabilities"}\n{"execute":"change-vnc-password","arguments":{"password":"eigindos"}}\n' | timeout 3 socat - UNIX-CONNECT:"$VMDIR/qmp.sock" >/dev/null
+"$ROOT/bin/vm-viewer"

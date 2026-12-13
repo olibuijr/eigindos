@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# build-repo: download the offline package repository used by the installer (no downloads during install).
+# Usage: bin/build-repo   (package list: installer/repo-packages.txt). Output: $VMDIR/repo/x86_64 with core.db/extra.db.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+D=${VMDIR:-/mnt/akurai/home/olibuijr/vms/eigindos}/repo
+mapfile -t PKGS < <(sed 's/#.*//' installer/repo-packages.txt installer/live-packages.txt | tr -s ' \t' '\n' | grep -v '^$' | sort -u)
+mkdir -p "$D/x86_64" "$D/eigindos"
+rm -f "$D/build-epoch"
+# EigindOS's own packages (packages/*/ built with makepkg) form the [eigindos] repo, listed before core/extra.
+# Unsigned for now (SigLevel Optional TrustAll on this repo only) until EigindOS has a signing key.
+rm -f "$D/eigindos/"*
+for f in packages/*/*.pkg.tar.zst; do [[ -e $f && $f != *-debug-* ]] && cp "$f" "$D/eigindos/"; done
+( cd "$D/eigindos" && ls *.pkg.tar.zst >/dev/null 2>&1 && repo-add -q eigindos.db.tar.gz *.pkg.tar.zst >/dev/null && cp -L eigindos.db.tar.gz eigindos.db.new && rm -f eigindos.db eigindos.db.tar.gz eigindos.files* && mv eigindos.db.new eigindos.db ) || true
+printf '[options]\nArchitecture = auto\nSigLevel = Required DatabaseOptional\n[eigindos]\nSigLevel = Optional TrustAll\nServer = file://%s/eigindos\n[core]\nInclude = /etc/pacman.d/mirrorlist\n[extra]\nInclude = /etc/pacman.d/mirrorlist\n' "$D" >"$D/pacman.conf"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; mkdir "$T/db"
+P=(fakeroot pacman --config "$D/pacman.conf" --disable-sandbox --dbpath "$T/db" --logfile /dev/null)
+nice -n 15 "${P[@]}" -Syw --noconfirm --cachedir "$D/x86_64" "${PKGS[@]}" >"$D/download.log" 2>&1 || { echo "download failed:"; tail -8 "$D/download.log"; exit 1; }
+"${P[@]}" -Sp --print-format '%n %v' "${PKGS[@]}" | sort >"$D/closure.txt"
+if grep -E '^(jack2|gnu-free-fonts|dbus-daemon-units|dracut) ' "$D/closure.txt"; then echo "wrong provider picked: pin it in repo-packages.txt"; exit 1; fi
+# databases listing only the packages that are really here, so a missing file fails now and not during install
+# keep exactly the resolved closure (drops old versions and anything from other repos), then index it
+cd "$D/x86_64"
+rm -f core.db* extra.db* core.files* extra.files* repo.db* repo.files*
+"${P[@]}" -Sp "${PKGS[@]}" | sed 's|.*/||' | sort >"$T/keep"
+for f in *.pkg.tar.zst; do { grep -qxF "$f" "$T/keep" && [[ ! -e ../eigindos/$f ]]; } || rm -f "$f" "$f.sig"; done
+for f in ../eigindos/*.pkg.tar.zst; do [[ -e $f ]] && grep -vxF "$(basename "$f")" "$T/keep" > "$T/keep2"; [[ -e $f ]] && mv "$T/keep2" "$T/keep"; done
+missing=$(comm -23 "$T/keep" <(ls -1 *.pkg.tar.zst | sort)); [[ -z $missing ]] || { echo "missing: $missing"; exit 1; }
+# Iterate over packages so a missing detached signature cannot escape verification.
+# Drain GPG's output fully so pipefail reports its real exit status even with multiple UIDs.
+printf '%s\0' *.pkg.tar.zst | xargs -0 -P 4 -n 8 bash -o pipefail -c '
+  for pkg do
+    if [[ ! -s $pkg.sig ]]; then
+      echo "missing signature: $pkg.sig" >&2
+      exit 1
+    fi
+    gpg --batch --homedir /etc/pacman.d/gnupg --verify "$pkg.sig" "$pkg" 2>&1 |
+      grep -F "@archlinux.org>" >/dev/null || { echo "invalid Arch signature: $pkg" >&2; exit 1; }
+  done
+' verify-arch
+repo-add -q repo.db.tar.gz *.pkg.tar.zst >/dev/null
+cp -L repo.db.tar.gz core.db; cp -L repo.db.tar.gz extra.db; rm -f repo.db* repo.files*
+date +%s >"$D/build-epoch"
+chmod -R a+rX "$D"
+echo "ok: $(wc -l <"$D/closure.txt") packages resolved, $(ls *.pkg.tar.zst | wc -l) files, $(du -sh . | cut -f1)"

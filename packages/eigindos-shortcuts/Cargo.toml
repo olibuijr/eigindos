@@ -1,0 +1,14 @@
+[package]
+name = "eigindos-shortcuts"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Keyboard shortcuts guide for EigindOS (COSMIC)"
+
+[dependencies]
+eframe = { version = "0.33", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

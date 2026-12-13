@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# (Re)opens the VNC viewer for the dev VM on the mac laptop's Hyprland workspace 3, maximized, view-only.
+# The maximized window's size is saved to $VMDIR/resolution; vm/run.sh uses it as the guest's screen mode on the
+# next start (RemoteResize has no effect with the virgl display), so the VM fills the window exactly.
+VMDIR=${VMDIR:-/mnt/akurai/home/olibuijr/vms/eigindos}
+out=$(ssh -o ConnectTimeout=8 mac bash -s <<'REMOTE'
+export XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-1
+export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t $XDG_RUNTIME_DIR/hypr | head -1)
+mkdir -p ~/.vnc && echo eigindos | vncpasswd -f > ~/.vnc/eigindos.passwd
+pkill -f "^vncviewer .*eigindos"; sleep 1
+hyprctl eval 'hl.exec_cmd("vncviewer -ViewOnly -RemoteResize=1 -passwd /home/olibuijr/.vnc/eigindos.passwd 192.168.1.12:5902")'
+sleep 4
+ADDR=$(hyprctl clients -j | python3 -c "import json,sys;print(next((c['address'] for c in json.load(sys.stdin) if 'eigindos' in c['title']),''))")
+hyprctl eval "hl.dispatch(hl.dsp.window.move({ window = 'address:$ADDR', workspace = '3', follow = true }))" >/dev/null
+hyprctl eval "hl.dispatch(hl.dsp.window.fullscreen({ mode = 'maximized', window = 'address:$ADDR' }))" >/dev/null
+sleep 1
+hyprctl clients -j | python3 -c "import json,sys;c=next((c for c in json.load(sys.stdin) if 'eigindos' in c['title']),None);print('SIZE %dx%d' % (c['size'][0]//2*2, c['size'][1]//2*2) if c else 'SIZE none')"
+REMOTE
+)
+size=$(sed -n 's/^SIZE \([0-9]*x[0-9]*\)$/\1/p' <<<"$out")
+if [[ -n $size ]]; then echo "$size" >"$VMDIR/resolution"; echo "viewer open, window $size"; else echo "viewer did not open: $out" >&2; exit 1; fi

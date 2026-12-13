@@ -1,0 +1,29 @@
+# Everything the offline repository carries. bin/build-repo downloads these plus their dependencies.
+# Base system (archinstall installs these)
+base sudo linux linux-firmware mkinitcpio btrfs-progs zram-generator limine efibootmgr networkmanager wpa_supplicant
+intel-ucode amd-ucode archlinux-keyring
+# Extra base tools (installer/packages.txt)
+base-devel git openssh nano usbutils
+# COSMIC desktop (official Arch packages; no cosmic-initial-setup)
+cosmic-session cosmic-comp cosmic-panel cosmic-applets cosmic-app-library cosmic-bg cosmic-greeter-eigindos cosmic-osk eigindos-shortcuts eigindos-settings scx-scheds
+cosmic-icon-theme cosmic-idle cosmic-launcher pop-launcher cosmic-notifications cosmic-osd cosmic-randr
+cosmic-screenshot cosmic-settings cosmic-settings-daemon cosmic-workspaces cosmic-files cosmic-terminal
+cosmic-text-editor cosmic-player cosmic-wallpapers xdg-desktop-portal-cosmic xorg-xwayland greetd
+# Audio
+pipewire pipewire-alsa pipewire-pulse pipewire-jack wireplumber alsa-utils sof-firmware rtkit
+# Graphics (vulkan-swrast for VMs and wgpu fallback)
+mesa vulkan-swrast vulkan-intel vulkan-radeon intel-media-driver libva-intel-driver gst-plugin-va
+# Hardware-specific, installed only when detected (eigindos-install): NVIDIA Turing+ and T2 Macs (eigindos-t2 pulls linux-t2,
+# t2fanrd, tiny-dfr, the T2 audio UCM and Apple Wi-Fi/Bluetooth firmware from packages/t2linux and packages/apple-t2)
+nvidia-open nvidia-utils libva-nvidia-driver eigindos-t2
+# Fonts
+noto-fonts noto-fonts-emoji ttf-opensans
+# Services and integration
+power-profiles-daemon bluez bluez-utils accountsservice gnome-keyring udisks2 gvfs xdg-user-dirs xdg-utils plymouth
+# Apps
+firefox
+thunderbird
+eigind-launcher
+cosmic-store
+# Pinned providers (pacman --noconfirm would otherwise pick the first alphabetically)
+dbus-broker-units

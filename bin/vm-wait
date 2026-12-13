@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Waits until the dev VM answers on ssh (default 180 s): vm-wait [SECONDS]
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+end=$(( $(date +%s) + ${1:-180} ))
+until "$ROOT/bin/vm-ssh" true 2>/dev/null; do
+  (( $(date +%s) < end )) || { echo "vm-wait: no ssh after ${1:-180}s" >&2; exit 1; }
+  sleep 3
+done
+echo "vm-wait: ssh up"

@@ -1,0 +1,54 @@
+#!/bin/sh
+# EigindOS boot menu: rewrites the Limine config archinstall wrote into a simplified, branded menu
+# (one "EigindOS" entry, EigindOS heading, no help text, no editor, hidden until a key is pressed) and renames the firmware
+# boot entry. Runs inside the installed system; file names (EFI/arch-limine, vmlinuz-linux) stay Arch.
+# Safe to run again after a kernel or Limine update.
+set -eu
+conf=""
+for f in /boot/EFI/arch-limine/limine.conf /boot/limine/limine.conf /boot/limine.conf; do
+  [ -f "$f" ] && { conf=$f; break; }
+done
+[ -n "$conf" ] || { echo "eigindos-bootmenu: no limine.conf found" >&2; exit 1; }
+# the first entry's settings (protocol, path, cmdline, module_path), whatever its title was
+body=$(awk '/^\//{n++; next} n==1 && /^[[:space:]]+[a-z_]+:/' "$conf")
+[ -n "$body" ] || { echo "eigindos-bootmenu: no boot entry in $conf" >&2; exit 1; }
+# hardware packages (eigindos-t2) can pick the kernel (/usr/lib/eigindos/kernel, e.g. linux-t2) and add
+# kernel parameters (/usr/lib/eigindos/kernel-params.d/*.conf); file names stay Arch's vmlinuz-<kernel>
+kernel=$(cat /usr/lib/eigindos/kernel 2>/dev/null || true)
+if [ -n "$kernel" ] && [ -f "/boot/vmlinuz-$kernel" ]; then
+  body=$(printf '%s\n' "$body" | sed -e "s|vmlinuz-linux\$|vmlinuz-$kernel|" -e "s|initramfs-linux\.img|initramfs-$kernel.img|")
+fi
+cmdline=$(printf '%s\n' "$body" | sed -n 's/^[[:space:]]*cmdline:[[:space:]]*//p' | head -1)
+# silent, text-free boot: append every parameter that is not already on the cmdline
+add=""
+for p in $(cat /usr/lib/eigindos/kernel-params.d/*.conf 2>/dev/null) quiet splash loglevel=3 rd.udev.log_level=3 systemd.show_status=false rd.systemd.show_status=false \
+         udev.log_level=3 vt.global_cursor_default=0 fbcon=vc:2-63; do
+  case " $cmdline $add " in *" $p "*) ;; *) add="$add $p" ;; esac
+done
+[ -z "$add" ] || body=$(printf '%s\n' "$body" | sed "s|^\([[:space:]]*cmdline:.*\)$|\1$add|")
+{
+  echo "quiet: yes"
+  echo "timeout: 2"
+  echo "term_background: 001a1b26"
+  echo "interface_branding: EigindOS"
+  echo "interface_branding_colour: 5fafff"
+  echo "interface_help_hidden: yes"
+  echo "editor_enabled: no"
+  echo
+  echo "/EigindOS"
+  printf '%s\n' "$body"
+} >"$conf.new"
+mv "$conf.new" "$conf"
+echo "eigindos-bootmenu: wrote $conf"
+
+# firmware boot menu: replace archinstall's "Arch Linux Limine Bootloader" entry by "EigindOS"
+if [ -d /sys/firmware/efi ] && command -v efibootmgr >/dev/null; then
+  old=$(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\* Arch Linux Limine Bootloader.*/\1/p' | head -1)
+  if [ -n "$old" ]; then
+    part=$(findmnt -no SOURCE /boot)
+    efibootmgr -q -c -d "/dev/$(lsblk -no PKNAME "$part")" -p "$(cat "/sys/class/block/$(basename "$part")/partition")" \
+      -L EigindOS -l '\EFI\arch-limine\BOOTX64.EFI' -u
+    efibootmgr -q -b "$old" -B
+    echo "eigindos-bootmenu: firmware entry renamed to EigindOS"
+  fi
+fi

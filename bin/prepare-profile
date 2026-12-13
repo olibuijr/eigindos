@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Builds the archiso profile in $1 (default work/profile) from the stock releng profile plus overlay/.
+# Only the live medium is branded; the Arch package repositories are untouched.
+# The result boots straight into the graphical installer (see overlay/airootfs/usr/local/bin/eigindos-live-start),
+# installs from the offline repository baked into the image (REPO_DIR, built by bin/build-repo).
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+P=${1:-$ROOT/work/profile}
+REPO_DIR=${REPO_DIR:-${VMDIR:-/mnt/akurai/home/olibuijr/vms/eigindos}/repo}
+GUI_BIN=$ROOT/installer/gui/target/release/eigindos-installer
+
+# inputs first: fail clearly before anything is built
+[[ -x $GUI_BIN ]] || { echo "missing $GUI_BIN: build it first (cd installer/gui && cargo build --release)" >&2; exit 1; }
+[[ -r $REPO_DIR/x86_64/core.db && -d $REPO_DIR/eigindos ]] || { echo "offline repo not found in $REPO_DIR (needs x86_64/ and eigindos/): run bin/build-repo or set REPO_DIR" >&2; exit 1; }
+
+rm -rf "$P"; mkdir -p "$(dirname "$P")"
+cp -r /usr/share/archiso/configs/releng "$P"
+A=$P/airootfs
+S=$A/usr/share/eigindos
+
+# overlay: our files win over releng's (live-start, .zlogin, tmpfiles rule, eigindos-install wrapper, hostname)
+cp -r "$ROOT/overlay/." "$P/"
+
+# /usr/share/eigindos mirrors the repo root, which is the layout the installer looks for (SHARE in eigindos-install)
+mkdir -p "$S/installer"
+for f in "$ROOT"/installer/*; do
+  [[ $(basename "$f") == gui ]] || cp -r "$f" "$S/installer/"
+done
+cp -r "$ROOT/branding" "$S/branding"
+install -Dm644 "$ROOT/branding/logo.txt" "$S/logo.txt"    # eigindos-progress default
+install -Dm755 "$GUI_BIN" "$A/usr/local/bin/eigindos-installer"
+# os-release and issue belong to the filesystem package (pacstrap would refuse an overlay copy): linked at boot instead
+# by overlay/airootfs/usr/lib/tmpfiles.d/eigindos.conf to the copies in /usr/share/eigindos/branding
+install -Dm644 "$ROOT/branding/motd"       "$A/etc/motd"
+
+# offline package repository: only the databases and packages (not download.log, closure.txt, pacman.conf);
+# a tmpfiles.d rule links /run/eigindos/repo to it at boot
+mkdir -p "$A/opt/eigindos/repo"
+cp -r --reflink=auto "$REPO_DIR/x86_64" "$REPO_DIR/eigindos" "$A/opt/eigindos/repo/"
+# Older repositories predate build-epoch. Their database was written after package verification.
+if [[ -f $REPO_DIR/build-epoch ]]; then
+  install -m644 "$REPO_DIR/build-epoch" "$A/opt/eigindos/repo/build-epoch"
+else
+  stat -c %Y "$REPO_DIR/x86_64/core.db" >"$A/opt/eigindos/repo/build-epoch"
+fi
+
+# live packages: gum (overlay/packages.extra) and the sway kiosk packages; first occurrence wins
+{ cat "$P/packages.extra"; sed 's/#.*//' "$ROOT/installer/live-packages.txt" | tr -s ' \t' '\n'; } | grep -v '^$' >>"$P/packages.x86_64"
+rm -f "$P/packages.extra"
+awk 'NF && !seen[$0]++' "$P/packages.x86_64" >"$P/packages.x86_64.new" && mv "$P/packages.x86_64.new" "$P/packages.x86_64"
+
+# live kernels: linux for every machine, plus linux-t2 (Arch's kernel with the t2linux patches, from [eigindos], see
+# bin/fetch-t2) for Macs, so the installer has the internal keyboard and trackpad on T2 Macs. On UEFI the medium boots
+# through GRUB, which reads the SMBIOS manufacturer and picks the kernel (systemd-boot cannot); BIOS (syslinux) boots linux.
+grep -qx linux "$P/packages.x86_64" || { echo "profile: linux not in releng packages.x86_64" >&2; exit 1; }
+echo linux-t2 >>"$P/packages.x86_64"
+sed -i -E "s/'uefi\.systemd-boot'/'uefi.grub'/" "$P/profiledef.sh"
+grep -q "'uefi.grub'" "$P/profiledef.sh" || { echo "profile: could not switch UEFI boot to GRUB" >&2; exit 1; }
+command -v grub-mkstandalone >/dev/null || { echo "profile: grub-mkstandalone missing on the build host (pacman -S grub)" >&2; exit 1; }
+for f in "$P/grub/grub.cfg" "$P/grub/loopback.cfg"; do
+  [[ -f $f ]] || continue
+  sed -i -E -e 's|vmlinuz-linux([[:space:]])|vmlinuz-${eig_kernel}\1|' -e 's|initramfs-linux\.img|initramfs-${eig_kernel}.img|' \
+         -e 's|(archisosearchuuid=%ARCHISO_UUID%)|\1 ${eig_params}|' "$f"
+  # detection goes first: SMBIOS type 1, string 4 is the system manufacturer
+  { printf '%s\n' 'set eig_kernel=linux' 'set eig_params=' 'insmod smbios' \
+      'if smbios --type 1 --get-string 4 --set eig_vendor; then' \
+      '    if [ "${eig_vendor}" = "Apple Inc." ]; then set eig_kernel=linux-t2; set eig_params="intel_iommu=on iommu=pt"; fi' \
+      'fi' ''; cat "$f"; } >"$f.new" && mv "$f.new" "$f"
+  grep -q 'vmlinuz-${eig_kernel}' "$f" || { echo "profile: kernel switch not applied to $f" >&2; exit 1; }
+done
+sed -i "/^\[core\]/i [eigindos]\nSigLevel = Optional TrustAll\nServer = file://$REPO_DIR/eigindos\n" "$P/pacman.conf"
+
+# names and menu titles
+sed -i -e 's|^iso_name=.*|iso_name="eigindos"|' \
+       -e 's|^iso_label=.*|iso_label="EIGINDOS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"|' \
+       -e 's|^iso_publisher=.*|iso_publisher="Eigind <https://apps.olibuijr.com>"|' \
+       -e 's|^iso_application=.*|iso_application="EigindOS installer"|' "$P/profiledef.sh"
+grep -rIl 'Arch Linux' "$P/syslinux" "$P/grub" "$P/efiboot" 2>/dev/null | xargs -r sed -i 's/Arch Linux/EigindOS/g'
+
+# mkarchiso does not keep file modes: every executable needs a file_permissions entry
+perms=$P/perms.tmp
+{
+  for f in usr/local/bin/eigindos-install usr/local/bin/eigindos-live-start usr/local/bin/eigindos-installer \
+           usr/share/eigindos/installer/eigindos-install usr/share/eigindos/installer/eigindos-disks \
+           usr/share/eigindos/installer/eigindos-bootmenu; do
+    [[ -f $A/$f ]] || { echo "profile: $f missing" >&2; exit 1; }
+    printf '  ["/%s"]="0:0:755"\n' "$f"
+  done
+} >"$perms"
+grep -q '^file_permissions=(' "$P/profiledef.sh" || { echo "profile: file_permissions not found in profiledef.sh" >&2; exit 1; }
+sed -i "/^file_permissions=(/r $perms" "$P/profiledef.sh"; rm -f "$perms"
+
+# squashfs: zstd is much faster than releng's xz, and the offline repo is already compressed
+sed -i "s|^airootfs_image_tool_options=.*|airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '9' '-b' '1M')|" "$P/profiledef.sh"
+grep -q "'zstd'" "$P/profiledef.sh" || echo "airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '9' '-b' '1M')" >>"$P/profiledef.sh"
+
+# quiet, flicker-free boot straight into the installer: no boot menu (it shows only while a key is held where
+# the bootloader supports that) and no kernel/systemd/udev messages on the console
+KPARAMS='quiet loglevel=3 systemd.show_status=false rd.systemd.show_status=false udev.log_level=3 rd.udev.log_level=3 vt.global_cursor_default=0 copytoram=n cow_spacesize=4G'
+add_params() {   # append KPARAMS to every kernel command line that carries the archiso parameters
+  local f
+  for f in "$@"; do
+    [[ -f $f ]] || continue
+    sed -i -E "/archisosearchuuid=%ARCHISO_UUID%/ s|archisosearchuuid=%ARCHISO_UUID%|& $KPARAMS|" "$f"
+  done
+}
+# UEFI, systemd-boot: timeout 0 = menu only when a key is held
+if [[ -f $P/efiboot/loader/loader.conf ]]; then
+  sed -i -E -e '/^timeout[[:space:]]/d' -e '/^beep[[:space:]]/d' "$P/efiboot/loader/loader.conf"
+  echo 'timeout 0' >>"$P/efiboot/loader/loader.conf"
+fi
+add_params "$P/efiboot/loader/entries/01-archiso-linux.conf"
+# BIOS, syslinux: TIMEOUT is in 1/10 s and TIMEOUT 0 would wait forever, so 1; no prompt
+for f in "$P"/syslinux/*.cfg; do
+  [[ -f $f ]] && sed -i -E -e 's/^(TIMEOUT)[[:space:]].*/\1 1/' -e 's/^(PROMPT)[[:space:]].*/\1 0/' "$f"
+done
+add_params "$P"/syslinux/archiso_sys-linux.cfg
+# GRUB (also used for UEFI on some media): timeout 0 with a hidden menu boots at once
+for f in "$P"/grub/grub.cfg "$P"/grub/loopback.cfg; do
+  [[ -f $f ]] && sed -i -E -e 's/^(set )?timeout=.*/timeout=0/' -e 's/^(set )?timeout_style=.*/timeout_style=hidden/' "$f"
+  add_params "$f"
+done
+grep -q "$KPARAMS" "$P/efiboot/loader/entries/01-archiso-linux.conf" 2>/dev/null || echo "warning: kernel parameters not applied to the UEFI boot entry (releng layout changed?)" >&2
+
+echo "profile ready: $P"

@@ -1,0 +1,19 @@
+# EigindOS hardware package for Intel Macs with the Apple T2 chip (MacBookPro15,1 and similar).
+# Installed by eigindos-install only when the T2 bridge (PCI 106b:1801) is present.
+pkgname=eigindos-t2
+pkgver=1
+pkgrel=1
+pkgdesc='EigindOS support for Apple T2 Macs: linux-t2 kernel, audio, fans, Touch Bar, Wi-Fi/Bluetooth firmware'
+arch=(any)
+license=(MIT)
+depends=(linux-t2 t2bce_audio-alsa-ucm-conf t2fanrd tiny-dfr apple-bcm-firmware)
+source=(eigindos-t2-modules.conf eigindos-t2-brcmfmac.conf)
+b2sums=(SKIP SKIP)
+
+package() {
+  install -Dm644 eigindos-t2-modules.conf "$pkgdir/etc/modules-load.d/eigindos-t2.conf"
+  install -Dm644 eigindos-t2-brcmfmac.conf "$pkgdir/etc/modprobe.d/eigindos-t2-brcmfmac.conf"
+  # read by eigindos-bootmenu: boot linux-t2 with the IOMMU settings the T2 bridge needs
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/eigindos/kernel" <<<"linux-t2"
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/eigindos/kernel-params.d/t2.conf" <<<"intel_iommu=on iommu=pt pm_async=off"
+}

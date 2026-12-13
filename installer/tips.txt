@@ -1,0 +1,11 @@
+# One tip per line, shown under the progress bar while EigindOS installs. Short, plain words, no jargon.
+Press Super to search for apps and files.
+Super + T opens the terminal.
+Your files, browser and email are in the dock.
+Store has thousands of apps, one click away.
+Super + W shows all your windows and workspaces.
+Open Settings to change the wallpaper, the theme and your keyboard.
+Click the icons at the top right for Wi-Fi, sound and battery.
+Plug in a USB drive and it shows up in Files.
+Dark or light? Settings lets you pick the look you like.
+You can change your password any time in Settings.

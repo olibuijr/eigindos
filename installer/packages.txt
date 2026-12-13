@@ -1,0 +1,80 @@
+# Extra packages on top of archinstall's base (base, linux, linux-firmware, microcode, btrfs-progs,
+# limine, networkmanager, sudo come from the configuration). Arch repositories only.
+base-devel
+git
+openssh
+nano
+usbutils
+efibootmgr
+# COSMIC desktop (official Arch packages; no cosmic-initial-setup)
+cosmic-session
+cosmic-comp
+cosmic-panel
+cosmic-applets
+cosmic-app-library
+cosmic-bg
+cosmic-greeter-eigindos
+cosmic-osk
+eigindos-shortcuts
+eigindos-settings
+# sched-ext schedulers, shipped disabled (opt-in: SCX_SCHEDULER in /etc/default/scx, then enable scx.service)
+scx-scheds
+cosmic-icon-theme
+cosmic-idle
+cosmic-launcher
+pop-launcher
+cosmic-notifications
+cosmic-osd
+cosmic-randr
+cosmic-screenshot
+cosmic-settings
+cosmic-settings-daemon
+cosmic-workspaces
+cosmic-files
+cosmic-terminal
+cosmic-text-editor
+cosmic-player
+cosmic-wallpapers
+xdg-desktop-portal-cosmic
+xorg-xwayland
+greetd
+# Audio
+pipewire
+pipewire-alsa
+pipewire-pulse
+pipewire-jack
+wireplumber
+alsa-utils
+sof-firmware
+rtkit
+# Graphics (vulkan-swrast for VMs and wgpu fallback)
+mesa
+vulkan-swrast
+vulkan-intel
+vulkan-radeon
+intel-media-driver
+# VA-API for pre-Broadwell Intel GPUs, and GStreamer VA decoders (WebKitGTK/GStreamer apps decode in software without it)
+libva-intel-driver
+gst-plugin-va
+# Fonts
+noto-fonts
+noto-fonts-emoji
+ttf-opensans
+# Services and integration
+power-profiles-daemon
+bluez
+bluez-utils
+accountsservice
+gnome-keyring
+udisks2
+gvfs
+xdg-user-dirs
+xdg-utils
+plymouth
+# Apps
+firefox
+thunderbird
+eigind-launcher
+cosmic-store
+# Pinned providers (pacman --noconfirm would otherwise pick the first alphabetically)
+dbus-broker-units

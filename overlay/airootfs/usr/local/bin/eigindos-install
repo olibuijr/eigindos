@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# The installer lives in /usr/share/eigindos/installer (next to layouts.tsv, eigindos-disks, ...); run it from there.
+exec /usr/share/eigindos/installer/eigindos-install "$@"

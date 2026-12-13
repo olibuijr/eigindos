@@ -1,0 +1,23 @@
+--- a/src/greeter.rs
++++ b/src/greeter.rs
+@@ -603,15 +603,18 @@
+             let mut input_button = widget::popover(
+                 widget::container(
+                     widget::button::custom(
++                        // EigindOS: the layout code (e.g. "IS") in bold capitals at icon size, so it reads as clearly as the icons beside it
+                         widget::text(
+                             self.common
+                                 .active_layouts
+                                 .get(self.common.current_keyboard_layout)
+-                                .map(|x| x.name())
++                                .map(|x| x.name().to_uppercase())
+                                 .unwrap_or_default(),
+                         )
++                        .size(17)
++                        .font(cosmic::font::bold())
+                         .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
+-                        .height(16)
++                        .height(17)
+                         .center(),
+                     )
+                     .padding(12.0)

@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Presses keys in the dev VM through QMP, each as an explicit press and release.
+Usage: vm-key KEY... with QEMU qcodes and combos, e.g. vm-key ret | vm-key down down ret | vm-key ctrl-c | vm-key shift-tab"""
+import json, os, socket, sys, time
+SOCK = os.environ.get("VMDIR", "/mnt/akurai/home/olibuijr/vms/eigindos") + "/qmp.sock"
+ALIAS = {"enter": "ret", "return": "ret", "space": "spc", "escape": "esc", "backspace": "backspace", "ctrl": "ctrl", "alt": "alt"}
+s = socket.socket(socket.AF_UNIX); s.connect(SOCK); f = s.makefile("rw"); f.readline()
+def cmd(c, **a):
+    f.write(json.dumps({"execute": c, "arguments": a}) + "\n"); f.flush()
+    while True:
+        r = json.loads(f.readline())
+        if "return" in r or "error" in r: return r
+def ev(k, down): return {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": k}}}
+cmd("qmp_capabilities")
+for combo in sys.argv[1:]:
+    ks = [ALIAS.get(k, k) for k in combo.split("-")]
+    for k in ks:
+        r = cmd("input-send-event", events=[ev(k, True)])
+        if "error" in r: raise SystemExit(r)
+        time.sleep(0.02)
+    for k in reversed(ks):
+        cmd("input-send-event", events=[ev(k, False)]); time.sleep(0.02)
+    time.sleep(0.12)

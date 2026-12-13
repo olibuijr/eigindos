@@ -1,0 +1,15 @@
+#!/bin/sh
+# The Launcher replaces its own executable when updating. Seed each account
+# once, without overwriting an existing installation or a concurrent update.
+set -eu
+dir="$HOME/.local/bin"
+app="$dir/eigind-launcher"
+if [ ! -x "$app" ]; then
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/.eigind-launcher.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  install -m755 /usr/lib/eigind-launcher/eigind-launcher "$tmp"
+  ln "$tmp" "$app" || test -x "$app"
+  rm -f "$tmp"
+fi
+exec "$app" "$@"

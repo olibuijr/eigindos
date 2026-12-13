@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""List the disks EigindOS can be installed on (not the live medium, not loop/zram/sr).
+--json prints [{"path","model","size_bytes","size","contents","removable","vmd"}]; without it, one readable line per disk."""
+import hashlib, json, os, subprocess, sys, tempfile
+
+MIN_BYTES = 16 * 1024**3  # 2 GiB ESP plus OS and space for upgrades
+EFI_GUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+
+def lsblk():
+    cols = "NAME,PATH,TYPE,SIZE,MODEL,FSTYPE,PARTTYPE,RM,MOUNTPOINTS,RO,SERIAL,WWN,DISK-SEQ,PTTYPE,UUID,PARTUUID"
+    data = subprocess.check_output(["lsblk", "-J", "-b", "-o", cols], text=True)
+    return json.loads(data)["blockdevices"]
+
+
+def identity(d, boot):
+    # DISK-SEQ changes on reattachment even if the kernel reuses /dev/sdX.
+    fields = ("path", "size", "serial", "wwn", "model", "disk-seq", "fstype", "pttype", "uuid", "partuuid")
+    snapshot = [[x.get(k) for k in fields] for x in walk(d)]
+    return hashlib.sha256(json.dumps([boot, snapshot]).encode()).hexdigest()
+
+
+def walk(dev):
+    yield dev
+    for c in dev.get("children") or []:
+        yield from walk(c)
+
+def mounts(d):
+    m = d.get("mountpoints")
+    if m is None:
+        m = [d.get("mountpoint")]
+    return [x for x in m if x]
+
+def human(n):
+    if n >= 10**12:
+        v, u = n / 10**12, "TB"
+    else:
+        v, u = n / 10**9, "GB"
+    return ("%d %s" % (round(v), u)) if v >= 10 or v == int(v) else ("%.1f %s" % (v, u))
+
+def has_ms_boot(path):
+    if os.geteuid() != 0:
+        return False
+    d = tempfile.mkdtemp(prefix="eig-esp-")
+    try:
+        if subprocess.run(["mount", "-o", "ro,nosuid,nodev,noexec", path, d], capture_output=True).returncode != 0:
+            return False
+        try:
+            return os.path.isdir(os.path.join(d, "EFI", "Microsoft"))
+        finally:
+            subprocess.run(["umount", d], capture_output=True)
+    finally:
+        try: os.rmdir(d)
+        except OSError: pass
+
+def contents(disk):
+    parts = [p for p in walk(disk) if p is not disk]
+    if not parts and not disk.get("fstype") and not disk.get("pttype"):
+        return "Empty"
+    fs = {(p.get("fstype") or "").lower() for p in walk(disk)}
+    if "ntfs" in fs:
+        return "Windows"
+    for p in parts:
+        if (p.get("parttype") or "").lower() == EFI_GUID and p.get("path") and has_ms_boot(p["path"]):
+            return "Windows"
+    if fs & {"apfs", "hfsplus", "hfs"}:
+        return "macOS"
+    if fs & {"ext4", "ext3", "ext2", "btrfs", "xfs", "f2fs"}:
+        return "Linux"
+    return "Data"
+
+def vmd():
+    d = "/sys/bus/pci/drivers/vmd"
+    try:
+        return any(":" in n for n in os.listdir(d))
+    except OSError:
+        return False
+
+def disks():
+    out, v = [], vmd()
+    with open("/proc/sys/kernel/random/boot_id") as f:
+        boot = f.read().strip()
+    for d in lsblk():
+        name = d.get("name") or ""
+        if d.get("type") != "disk" or name.startswith(("loop", "zram", "sr", "ram", "fd")):
+            continue
+        size = int(d.get("size") or 0)
+        if size < MIN_BYTES or not d.get("disk-seq") or d.get("ro") is not False:
+            continue
+        # Exclude active swap, mounts, LVM, RAID and dm-crypt.
+        if any(mounts(x) or x.get("type") not in ("disk", "part") for x in walk(d)):
+            continue
+        out.append({
+            "path": d.get("path") or "/dev/" + name,
+            "identity": identity(d, boot),
+            "serial": " ".join((d.get("serial") or d.get("wwn") or "").split()),
+            "model": " ".join((d.get("model") or "").split()) or "Disk",
+            "size_bytes": size,
+            "size": human(size),
+            "contents": contents(d),
+            "removable": str(d.get("rm")).lower() in ("1", "true"),
+            "vmd": v,
+        })
+    return out
+
+if __name__ == "__main__":
+    ds = disks()
+    if sys.argv[1:2] == ["--check"]:
+        sys.exit(0 if any([d["path"], d["identity"]] == sys.argv[2:] for d in ds) else 1)
+    if "--json" in sys.argv[1:]:
+        json.dump(ds, sys.stdout)
+        print()
+    else:
+        for d in ds:
+            print("%s  %s  %s  %s" % (d["path"], d["model"], d["size"], d["contents"]))

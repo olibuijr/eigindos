@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Eigind Launcher
+Comment=Browse, install and open the Eigind apps
+Exec=/usr/bin/eigind-launcher
+Icon=eigind-launcher
+Terminal=false
+Categories=Utility;
+StartupWMClass=eigind-launcher

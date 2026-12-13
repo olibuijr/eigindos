@@ -1,0 +1,38 @@
+label	keymap	xkb_layout	xkb_variant	latin
+Icelandic	is-latin1	is		1
+English (US)	us	us		1
+English (UK)	uk	gb		1
+English (US, Dvorak)	dvorak	us	dvorak	1
+English (US, Colemak)	colemak	us	colemak	1
+Belgian	be-latin1	be		1
+Croatian	croat	hr		1
+Czech	cz	cz		1
+Danish	dk-latin1	dk		1
+Dutch	nl	nl		1
+Estonian	et	ee		1
+Finnish	fi	fi		1
+French	fr-latin1	fr		1
+French (Canada)	cf	ca		1
+French (Switzerland)	fr_CH-latin1	ch	fr	1
+German	de-latin1	de		1
+German (Switzerland)	de_CH-latin1	ch		1
+Greek	gr	gr		0
+Hungarian	hu	hu		1
+Irish	ie	ie		1
+Italian	it	it		1
+Japanese	jp106	jp		1
+Latvian	lv	lv		1
+Lithuanian	lt	lt		1
+Norwegian	no-latin1	no		1
+Polish	pl	pl		1
+Portuguese	pt-latin1	pt		1
+Portuguese (Brazil)	br-abnt2	br		1
+Romanian	ro	ro		1
+Russian	ru	ru		0
+Slovak	sk-qwertz	sk		1
+Slovenian	slovene	si		1
+Spanish	es	es		1
+Spanish (Latin American)	la-latin1	latam		1
+Swedish	sv-latin1	se		1
+Turkish	trq	tr		1
+Ukrainian	ua	ua		0

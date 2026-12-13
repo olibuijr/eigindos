@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""vm-mouse X Y [1]: move the VM pointer to X,Y (screen of VMXRES x VMYRES, default 1920x1200) and optionally left-click (QMP usb-tablet)."""
+import json,socket,time,sys
+s=socket.socket(socket.AF_UNIX);s.connect('/mnt/akurai/home/olibuijr/vms/eigindos/qmp.sock');f=s.makefile('rw');f.readline()
+def c(e,**a):
+  f.write(json.dumps({'execute':e,'arguments':a})+'\n');f.flush()
+  while True:
+    r=json.loads(f.readline())
+    if 'return' in r or 'error' in r: return r
+c('qmp_capabilities')
+x,y=int(sys.argv[1]),int(sys.argv[2]);click=sys.argv[3]=='1'
+c('input-send-event',events=[{'type':'abs','data':{'axis':'x','value':x*32767//int(__import__('os').environ.get('VMXRES','1920'))}},{'type':'abs','data':{'axis':'y','value':y*32767//int(__import__('os').environ.get('VMYRES','1200'))}}])
+if click:
+  time.sleep(0.05);c('input-send-event',events=[{'type':'btn','data':{'down':True,'button':'left'}}]);time.sleep(0.06);c('input-send-event',events=[{'type':'btn','data':{'down':False,'button':'left'}}])

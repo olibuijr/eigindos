@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Builds the EigindOS installer ISO into out/. Heavy job: stop the dev VM first and check memory.
+# Needs the offline repo (bin/build-repo; REPO_DIR, default $VMDIR/repo) and the GUI (installer/gui, cargo build --release).
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+WORK=${WORK:-$ROOT/work}; OUT=${OUT:-$ROOT/out}
+export REPO_DIR=${REPO_DIR:-${VMDIR:-/mnt/akurai/home/olibuijr/vms/eigindos}/repo}
+avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+(( avail >= 3500 )) || { echo "only ${avail} MiB available, need 3500+ (stop the dev VM?)" >&2; exit 1; }
+[[ -r $REPO_DIR/x86_64/core.db && -d $REPO_DIR/eigindos ]] || { echo "offline repo missing in $REPO_DIR: run bin/build-repo or set REPO_DIR" >&2; exit 1; }
+[[ -x $ROOT/installer/gui/target/release/eigindos-installer ]] || { echo "GUI missing: cd installer/gui && cargo build --release" >&2; exit 1; }
+"$ROOT/bin/prepare-profile" "$WORK/profile"
+sudo rm -rf "$WORK/build"; mkdir -p "$OUT"
+sudo nice -n 15 ionice -c3 mkarchiso -v -w "$WORK/build" -o "$OUT" "$WORK/profile"
+sudo chown -R "$(id -u):$(id -g)" "$OUT"
+sudo rm -rf "$WORK/build"
+ls -lh "$OUT"
+iso=$(ls -t "$OUT"/*.iso | head -n 1)
+echo "ISO: $(realpath "$iso")"

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# fetch-t2: download the T2 Mac packages from the t2linux arch-mact2 repository (owner decision 2026-12-13) into
+# packages/t2linux/, where bin/build-repo picks them up for the [eigindos] repo. The arch-mact2 repo is unsigned
+# (SigLevel Never upstream), so every file is checked against the SHA256 in the repository database.
+# Usage: bin/fetch-t2   (re-run to update; old versions are removed)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+MIRROR=${T2_MIRROR:-https://github.com/NoaHimesaka1873/arch-mact2-mirror/releases/download/release}
+PKGS=(linux-t2 t2fanrd tiny-dfr)   # T2 audio UCM and Wi-Fi firmware: packages/apple-t2
+OUT=packages/t2linux
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+curl -fsSL --retry 3 -o "$T/db" "$MIRROR/arch-mact2.db"
+mkdir "$T/x"; tar -xf "$T/db" -C "$T/x"
+mkdir -p "$OUT"
+keep=()
+for p in "${PKGS[@]}"; do
+  d=""
+  for c in "$T"/x/*/desc; do [[ $(sed -n '/^%NAME%$/{n;p}' "$c") == "$p" ]] && { d=$c; break; }; done
+  [[ -n $d ]] || { echo "fetch-t2: $p not in arch-mact2" >&2; exit 1; }
+  f=$(sed -n '/^%FILENAME%$/{n;p}' "$d"); sum=$(sed -n '/^%SHA256SUM%$/{n;p}' "$d")
+  keep+=("$f")
+  if [[ ! -f $OUT/$f ]] || ! echo "$sum  $OUT/$f" | sha256sum -c --status; then
+    echo "fetch-t2: downloading $f"
+    curl -fsSL --retry 3 -o "$T/$f" "$MIRROR/$f"
+    echo "$sum  $T/$f" | sha256sum -c --status || { echo "fetch-t2: SHA256 mismatch for $f" >&2; exit 1; }
+    mv "$T/$f" "$OUT/$f"
+  fi
+done
+for f in "$OUT"/*.pkg.tar.zst; do
+  [[ -e $f ]] || continue
+  printf '%s\n' "${keep[@]}" | grep -qxF "$(basename "$f")" || rm -f "$f"
+done
+ls -lh "$OUT"

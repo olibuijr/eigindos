@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Runs the installer from /host (this repository, live over 9p) on the VM's console tty1, so it shows on VNC,
+# and streams its log here. Presets for an unattended test install; override any EIGINDOS_* in the environment.
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+env=(EIGINDOS_HOSTNAME=${EIGINDOS_HOSTNAME:-eigindos} EIGINDOS_USERNAME=${EIGINDOS_USERNAME:-eigind}
+     EIGINDOS_PASSWORD=${EIGINDOS_PASSWORD:-eigindos} EIGINDOS_TIMEZONE=${EIGINDOS_TIMEZONE:-Atlantic/Reykjavik}
+     EIGINDOS_KEYMAP=${EIGINDOS_KEYMAP:-is} EIGINDOS_DISK=${EIGINDOS_DISK:-/dev/vda} EIGINDOS_YES=1 EIGINDOS_NOREBOOT=1)
+"$ROOT/bin/vm-ssh" "rm -f /root/install.rc; openvt -c 1 -f -s -- bash -c '${env[*]} /host/installer/eigindos-install; echo \$? >/root/install.rc' && sleep 2; tail -n +1 -F /var/log/eigindos-install.log & while [ ! -f /root/install.rc ]; do sleep 2; done; sleep 1; kill %1; echo; echo installer exit \$(cat /root/install.rc); exit \$(cat /root/install.rc)"

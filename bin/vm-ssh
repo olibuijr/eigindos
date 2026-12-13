@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# ssh into the dev VM (root on the live system, or USER=... on the installed system): vm-ssh [COMMAND...]
+exec ssh -q -p 2223 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
+  -o LogLevel=ERROR "${VMUSER:-root}@127.0.0.1" "$@"

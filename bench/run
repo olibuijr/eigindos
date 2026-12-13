@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# bench/run CONFIG [N]: reboots the dev VM N times (default 5) and runs bench/suite.sh after each boot.
+# Results: bench/results/CONFIG.txt (one block per iteration). The VM must be in disk mode with root ssh.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd); CFG=$1; N=${2:-5}
+OUT=$ROOT/bench/results/$CFG.txt; mkdir -p "$(dirname "$OUT")"; : >"$OUT"
+S="$ROOT/bin/vm-ssh"
+for i in $(seq 1 "$N"); do
+  "$S" 'systemctl reboot' || true; sleep 8
+  for t in $(seq 1 60); do "$S" true 2>/dev/null && break; sleep 2; done
+  "$S" 'systemctl is-system-running --wait' >/dev/null 2>&1 || true; sleep 20
+  echo "== iter=$i host_load=$(cut -d' ' -f1 /proc/loadavg)" >>"$OUT"
+  rc=0
+  "$S" bash -s <"$ROOT/bench/suite.sh" >>"$OUT" 2>&1 || rc=$?
+  "$S" cat /run/eigindos-cyclictest.txt | gzip -c >"${OUT%.txt}.$i.cyclictest.gz"
+  if ((rc)); then echo "iteration $i failed, see $OUT" >&2; exit "$rc"; fi
+  echo "$CFG iteration $i done"
+done

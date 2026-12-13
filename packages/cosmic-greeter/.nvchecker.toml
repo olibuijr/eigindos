@@ -1,0 +1,4 @@
+[cosmic-greeter]
+source = "git"
+git = "https://github.com/pop-os/cosmic-greeter.git"
+prefix = "epoch-"

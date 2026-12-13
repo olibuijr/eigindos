@@ -1,0 +1,2 @@
+# Packages for the live installer session only (sway kiosk + graphical installer); in the offline repo, never installed on the target
+sway foot ttf-opensans noto-fonts

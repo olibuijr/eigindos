@@ -1,0 +1,452 @@
+# shellcheck shell=bash
+# EigindOS install progress screen, sourced by eigindos-install. While a command runs, the EigindOS logo fills
+# left to right in green under a percentage, one status line and a rotating tip; no raw log on screen.
+# Progress is read from the command's output (archinstall 4.5 + pacman): weighted phases found by archinstall's
+# info lines, pacman's "Total (n/N)" and "(n/N) installing" counters inside package phases, and a slow clock
+# inside every phase so the screen never stands still. The bar only moves forward and reaches 100% only
+# when the command succeeded.
+#
+#   eig_progress_run LOG CMD [ARG...]  run CMD (stdin /dev/null, output appended to LOG) behind the
+#                                      progress screen; returns CMD's exit status
+#   eig_progress_failed LOG STATUS     failure screen and menu; returns when "Open a shell" is chosen
+#   eig_progress_done TITLE NOTE       finish screen with a 15 s restart countdown (any key skips); returns 0
+#
+# With EIG_EVENTS=FILE nothing is drawn: JSON lines are appended to FILE instead (the graphical installer reads
+# them): {"type":"progress","pm":612,"label":"Copying apps (89 of 408)","phase":"apps"}, {"type":"done"} and
+# {"type":"failed","code":1,"disk_touched":true,"log":[...]}. eig_progress_done then returns at once (no reboot).
+#
+# Safe under the caller's set -Eeuo pipefail: everything that draws runs in a subshell or background job
+# that turns those options off first, so an empty log, a grep without a match or (( 0 )) cannot end the
+# installer. Status lines and tips are ASCII, so their width is their length in any locale.
+
+EIG_TTY=${EIG_TTY:-/dev/tty}
+EIG_LOGO=${EIG_LOGO:-${LOGO:-/usr/share/eigindos/logo.txt}}
+EIG_CC_TOTAL=${EIG_CC_TOTAL:-6}   # custom commands eigindos-install gives archinstall
+EIG_RUN=""                        # this run's directory: rc (written when CMD ends), last (pm TAB status)
+
+EIG_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
+EIG_EVENTS=${EIG_EVENTS:-}         # file to append JSON events to; when set the console is left alone
+
+EIG_TIPS=(   # built-in fallback; the real list is tips.txt next to this file
+  "Press Super to search for apps and files."
+  "Super + T opens the terminal."
+  "Your files, browser and email are in the dock."
+  "Store has thousands of apps, one click away."
+  "Super + W shows all your windows and workspaces."
+)
+
+_eig_load_tips() {   # first readable tips.txt wins; comment and empty lines are skipped
+  local f
+  local -a t
+  for f in "$EIG_DIR/tips.txt" /usr/share/eigindos/tips.txt /usr/share/eigindos/installer/tips.txt; do
+    [[ -r $f ]] || continue
+    mapfile -t t < <(grep -avE '^[[:space:]]*(#|$)' "$f" 2>/dev/null)
+    (( ${#t[@]} )) && { EIG_TIPS=("${t[@]}"); return 0; }
+  done
+  return 0
+}
+
+# "weight tau kind id label": weight = share of the bar in per-mille (the base system and the apps are filled in
+# by _eig_bands from their real installed sizes), tau (s) shapes the clock inside the band, kind 0 = clock only,
+# 1 = pacman counters lead and show "(n of N)", 2 = custom-command count leads, 3 = pacman leads without counts.
+# id is the phase the graphical installer shows (prepare, base, apps, setup, finish); for kinds 1 and 3 the label
+# is the noun after Copying/Downloading/Installing. Index = phase number the parser below reports; the order is
+# archinstall 4.5's guided.py order for our configuration. Offline, the whole install takes about 70 s.
+EIG_PHASES=(
+  "20 3 0 prepare Preparing your disk"
+  "25 3 0 prepare Preparing your disk"
+  "10 6 0 prepare Preparing your disk"
+  "BASE 15 1 base the system"
+  "40 8 0 base Copying the system"
+  "10 4 3 base the system"
+  "20 6 3 base the system"
+  "20 12 3 base the system"
+  "10 3 0 setup Setting up your account"
+  "APPS 30 1 apps apps"
+  "10 3 0 setup Setting up your account"
+  "15 3 2 setup Setting up your account"
+  "5 2 0 finish Finishing up"
+  "5 3 0 finish Finishing up"
+  "3 2 0 finish Finishing up"
+  "2 3 0 finish Finishing up"
+)
+EIG_FIXED=195     # per-mille the fixed phases above use; base + apps share the other 805
+EIG_BASE_PKGS=(base linux linux-firmware sudo mkinitcpio btrfs-progs zram-generator limine efibootmgr networkmanager wpa_supplicant intel-ucode amd-ucode)
+
+_eig_split() {   # sets EIG_WBASE and EIG_WAPPS (per-mille, sum 1000 - EIG_FIXED) from installed sizes
+  local share=$(( 1000 - EIG_FIXED )) total=0 base=0 db
+  EIG_WBASE=$(( share * 3 / 8 )) EIG_WAPPS=$(( share - share * 3 / 8 ))   # fixed fallback: about 30% / 50% of the bar
+  (( EIG_OFF )) || return 0
+  # installed size (%ISIZE%) of every package in the offline repositories; the base system is the closure of
+  # EIG_BASE_PKGS, the apps are everything else the repositories carry (they hold exactly what gets installed)
+  read -r total base < <({
+    timeout 10 pacman -Sp --print-format '%n' "${EIG_BASE_PKGS[@]}" 2>/dev/null | sed 's/^/B /'
+    for db in /run/eigindos/repo/x86_64/*.db /run/eigindos/repo/eigindos/*.db; do
+      [[ -r $db ]] && timeout 10 tar -xOf "$db" --wildcards '*/desc' 2>/dev/null
+    done | awk '/^%NAME%$/ { getline; n = $0 } /^%ISIZE%$/ { getline; print "S", n, $0 }'
+  } | awk '$1 == "B" { b[$2] = 1; next } { sz[$2] = $3 } END { for (k in sz) { t += sz[k]; if (k in b) s += sz[k] } print t + 0, s + 0 }') || true
+  [[ $total =~ ^[0-9]+$ && $base =~ ^[0-9]+$ ]] || return 0
+  (( total > 0 && base * 20 > total && base * 100 < total * 80 )) || return 0
+  EIG_WBASE=$(( share * base / total ))
+  EIG_WAPPS=$(( share - EIG_WBASE ))
+}
+
+_eig_bands() {   # EIG_PHASES -> EIG_LO[] and EIG_HI[] (per-mille bands that tile 0..1000)
+  local i w acc=0
+  _eig_split
+  EIG_LO=() EIG_HI=()
+  for (( i = 0; i < ${#EIG_PHASES[@]}; i++ )); do
+    read -r w _ <<<"${EIG_PHASES[i]}"
+    case $w in BASE) w=$EIG_WBASE ;; APPS) w=$EIG_WAPPS ;; esac
+    EIG_LO[i]=$acc; acc=$(( acc + w )); EIG_HI[i]=$acc
+  done
+  EIG_HI[${#EIG_PHASES[@]} - 1]=1000
+}
+
+# Reads the bytes of the log not seen yet; prints "phase dn dN ii iN cc stage done used". Records end at \r
+# or \n (pacman redraws its bars with \r); an unterminated last record is left for the next read, and
+# "used" counts only whole records, so the caller's offset always lands on a record boundary.
+EIG_AWK='function adv(p) { if (p > ph) ph = p }
+BEGIN { RS = "[\r\n]"; used = 0 }
+RT == "" { exit }
+{
+  used += length($0) + 1
+  l = $0
+  gsub(/\033\[[0-9;?]*[ -\/]*[@-~]/, "", l)
+  gsub(/\033./, "", l)
+  sub(/^[ \t]+/, "", l)
+  if (l ~ /^Installing packages: /) {
+    if (l ~ /cosmic-session/) adv(9)
+    else if (l ~ /networkmanager/) adv(7)
+    else if (ph < 3) adv(3)
+    dn = 0; dN = 0; ii = 0; iN = 0; st = "start"
+  }
+  else if (l ~ /^Starting device modifications|^Wiping partitions|^Creating partitions/) adv(1)
+  else if (l ~ /^Starting installation|^Waiting for time sync|^Waiting for Arch Linux keyring/) adv(2)
+  else if (l ~ /^Setting keyboard language/) adv(4)
+  else if (l ~ /^Setting up swap on zram/) adv(5)
+  else if (l ~ /^Adding bootloader/) adv(6)
+  else if (l ~ /^Creating user [a-z_][a-z0-9_-]*$/) adv(8)
+  else if (l ~ /^Activating systemd-timesyncd|^Enabling service fstrim/) adv(10)
+  else if (l ~ /^Executing custom command/) { adv(11); cc++ }
+  else if (l ~ /^Updating .*fstab/) adv(12)
+  else if (l ~ /^Syncing the system/) adv(13)
+  else if (l ~ /^Installation completed without any errors/) adv(14)
+  else if (l ~ /^EigindOS: finishing/) adv(15)
+  else if (l ~ /^EigindOS: done/) done = 1
+  else if (l ~ /^:: Retrieving packages/) st = "download"
+  else if (l ~ /^:: Processing package changes/) st = "install"
+  else if (l ~ /^:: Running post-transaction hooks/) st = "hooks"
+  if (match(l, /Total \( *[0-9]+\/[0-9]+\)/)) {
+    s = substr(l, RSTART + 7, RLENGTH - 8); gsub(/ /, "", s); split(s, a, "/")
+    if (a[1] + 0 > dn) dn = a[1] + 0
+    dN = a[2] + 0
+    if (st == "start" || st == "-") st = "download"
+  }
+  if (match(l, /^\( *[0-9]+\/[0-9]+\) (installing|upgrading|reinstalling) /)) {
+    s = substr(l, 2, index(l, ")") - 2); gsub(/ /, "", s); split(s, a, "/")
+    if (a[1] + 0 > ii) ii = a[1] + 0
+    iN = a[2] + 0; st = "install"
+  }
+}
+END { printf "%d %d %d %d %d %d %s %d %d\n", ph, dn, dN, ii, iN, cc, st, done, used }'
+
+_eig_init() {
+  set +Eeu +o pipefail
+  trap - ERR
+  export LC_ALL=C.UTF-8   # logo glyphs are 3 bytes each; count and cut them as characters (this process only)
+  printf -v EIG_SP '%512s' ''
+  EIG_BUF=""
+  [[ -n $EIG_EVENTS ]] || exec {EIG_FD}>"$EIG_TTY" || exit 0
+}
+
+_eig_json() {   # TEXT: TEXT as the inside of a JSON string
+  local s=$1
+  s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\t'/\\t}; s=${s//$'\n'/ }; s=${s//$'\r'/ }
+  printf '%s' "$s" | tr -d '\000-\037'
+}
+
+_eig_emit() {   # PM LABEL PHASE: one progress event
+  printf '{"type":"progress","pm":%d,"label":"%s","phase":"%s"}\n' "$1" "$(_eig_json "$2")" "$3" >>"$EIG_EVENTS"
+}
+
+_eig_now() {   # monotonic centiseconds: timesyncd may step the wall clock mid-install
+  local up rest
+  read -r up rest </proc/uptime 2>/dev/null || up=0.00
+  EIG_NOW_CS=$(( 10#${up/./} ))
+}
+
+_eig_layout() {   # measure the console and place the logo plus the three text rows, centered
+  local size line
+  size=$(stty size <"$EIG_TTY" 2>/dev/null) || size="24 80"
+  read -r EIG_ROWS EIG_COLS <<<"$size"
+  [[ $EIG_ROWS =~ ^[0-9]+$ && $EIG_COLS =~ ^[0-9]+$ ]] || { EIG_ROWS=24; EIG_COLS=80; }
+  EIG_SIZE=$size
+  EIG_LINES=()
+  [[ -r $EIG_LOGO ]] && mapfile -t EIG_LINES <"$EIG_LOGO"
+  (( ${#EIG_LINES[@]} )) || EIG_LINES=("EigindOS")
+  EIG_W=0
+  for line in "${EIG_LINES[@]}"; do (( ${#line} > EIG_W )) && EIG_W=${#line}; done
+  EIG_H=${#EIG_LINES[@]}
+  EIG_TOP=$(( (EIG_ROWS - EIG_H - 6) / 2 + 1 )); (( EIG_TOP < 1 )) && EIG_TOP=1
+  EIG_LEFT=$(( (EIG_COLS - EIG_W) / 2 + 1 )); (( EIG_LEFT < 1 )) && EIG_LEFT=1
+  EIG_ROW_PCT=$(( EIG_TOP + EIG_H + 1 ))
+  EIG_ROW_STATUS=$(( EIG_ROW_PCT + 2 ))
+  EIG_ROW_TIP=$(( EIG_ROW_PCT + 4 ))
+  EIG_TEXT=()
+  EIG_FILLED=0
+}
+
+_eig_cols() {   # FROM TO SGR: queue logo columns [FROM,TO) of every row in color SGR
+  local from=$1 to=$2 sgr=$3 r seg
+  (( to > EIG_W )) && to=$EIG_W
+  (( to > from )) || return 0
+  for (( r = 0; r < EIG_H; r++ )); do
+    seg=${EIG_LINES[r]:from:to-from}
+    seg+=${EIG_SP:0:to-from-${#seg}}
+    EIG_BUF+=$'\e['"$(( EIG_TOP + r ));$(( EIG_LEFT + from ))H"$'\e['"${sgr}m$seg"
+  done
+  EIG_BUF+=$'\e[0m'
+}
+
+_eig_text() {   # ROW TEXT SGR: queue TEXT centered on ROW, only when the row shows something else
+  local row=$1 text=$2 sgr=${3:-0} max=$(( EIG_COLS - 2 )) pad
+  (( ${#text} > max )) && text="${text:0:max-3}..."
+  [[ ${EIG_TEXT[row]-} == "$sgr|$text" ]] && return 0
+  EIG_TEXT[row]="$sgr|$text"
+  pad=$(( (EIG_COLS - ${#text}) / 2 )); (( pad < 0 )) && pad=0
+  # overwrite in place (no clear first) so the row never blinks; \e[K drops what a longer text left
+  EIG_BUF+=$'\e['"$row;1H"$'\e[0m'"${EIG_SP:0:pad}"$'\e['"${sgr}m$text"$'\e[0m\e[K'
+}
+
+_eig_flush() { [[ -n $EIG_BUF ]] && printf '%s' "$EIG_BUF" >&"$EIG_FD"; EIG_BUF=""; }
+
+_eig_static() {   # the whole screen in one write: clear, dim logo, the part already filled
+  EIG_BUF=$'\e[0m\e[?25l\e[H\e[2J'
+  _eig_cols 0 "$EIG_W" 90
+  EIG_FILLED=$(( EIG_SHOWN * EIG_W / 1000 ))
+  _eig_cols 0 "$EIG_FILLED" 32
+}
+
+_eig_target() {   # phase + counters + clock -> EIG_POS (per-mille, never goes back), EIG_STATUS and EIG_PHID
+  local lo hi tau kind label span t floor work w cap n verb sfx dlw
+  (( ph >= 0 && ph < ${#EIG_PHASES[@]} )) || ph=0
+  read -r _ tau kind EIG_PHID label <<<"${EIG_PHASES[ph]}"
+  lo=${EIG_LO[ph]} hi=${EIG_HI[ph]}
+  _eig_now
+  (( ph != EIG_PH_SEEN )) && { EIG_PH_SEEN=$ph; EIG_PH_T0=$EIG_NOW_CS; }
+  span=$(( hi - lo ))
+  t=$(( EIG_NOW_CS - EIG_PH_T0 )); (( t < 0 )) && t=0
+  floor=$(( lo + (span - 1) * t / (t + tau * 100) ))   # approaches hi, never reaches it
+  EIG_STATUS=$label
+  case $kind in
+    1|3) w=0 sfx=""
+       # offline, "downloading" is a copy from the install medium and takes almost no time: 5% of the band, not 55%
+       if (( EIG_OFF )); then dlw=50; else dlw=550; fi
+       if [[ $st == hooks ]]; then w=950; EIG_STATUS="Setting up $label"
+       elif (( iN > 0 )); then
+         (( EIG_OFF )) && verb=Copying || verb=Installing
+         (( kind == 1 )) && sfx=" ($ii of $iN)"
+         w=$(( dlw + (950 - dlw) * ii / iN )); EIG_STATUS="$verb $label$sfx"
+       elif (( dN > 0 )); then
+         (( EIG_OFF )) && verb=Copying || verb=Downloading
+         (( kind == 1 )) && sfx=" ($dn of $dN)"
+         w=$(( dlw * dn / dN )); EIG_STATUS="$verb $label$sfx"
+       else
+         (( EIG_OFF )) && verb=Copying || verb=Installing
+         EIG_STATUS="$verb $label"
+       fi
+       work=$(( lo + span * w / 1000 ))
+       cap=$(( work + span * 80 / 1000 ))   # the clock may run at most 8% of the band ahead of pacman
+       (( floor > cap )) && floor=$cap
+       (( work > floor )) && floor=$work ;;
+    2) n=$cc; (( n > EIG_CC_TOTAL )) && n=$EIG_CC_TOTAL
+       work=$(( lo + span * n / EIG_CC_TOTAL ))
+       (( work > floor )) && floor=$work ;;
+  esac
+  (( floor > hi - 1 )) && floor=$(( hi - 1 ))
+  (( floor > EIG_POS )) && EIG_POS=$floor
+  return 0
+}
+
+_eig_draw() {   # FRAME: queue what changed (new logo columns, the pulsing edge, text rows), then write once
+  local frame=$1 n
+  n=$(( EIG_SHOWN * EIG_W / 1000 ))
+  if (( n > EIG_FILLED )); then
+    _eig_cols "$(( EIG_FILLED > 0 ? EIG_FILLED - 1 : 0 ))" "$n" 32
+    EIG_FILLED=$n
+  fi
+  # the leading column breathes cyan/green twice a second, so a long package stays visibly alive
+  (( n > 0 && n < EIG_W && frame % 5 == 0 )) && _eig_cols "$(( n - 1 ))" "$n" "$(( frame / 5 % 2 ? 32 : 36 ))"
+  _eig_text "$EIG_ROW_PCT" "$(( EIG_SHOWN / 10 ))%" "1;32"
+  _eig_text "$EIG_ROW_STATUS" "$EIG_STATUS" 0
+  _eig_text "$EIG_ROW_TIP" "Tip: ${EIG_TIPS[(EIG_NOW_CS - EIG_T0) / 800 % ${#EIG_TIPS[@]}]}" 90
+  _eig_flush
+}
+
+_eig_render() {   # LOG RUNDIR (background job): draw at 10 Hz, read the log at 5 Hz, until RUNDIR/rc exists
+  _eig_init
+  local log=$1 run=$2 frame=0 out size rc awk=gawk lastpm=-1 lastlabel="" logfd chunk pending=""
+  local ph=0 dn=0 dN=0 ii=0 iN=0 cc=0 st=- done=0
+  local -a v
+  command -v gawk >/dev/null || awk=awk
+  if [[ ${OFFLINE:-0} == 1 || ${EIG_OFFLINE:-0} == 1 || -r /run/eigindos/repo/x86_64/core.db ]]; then EIG_OFF=1; else EIG_OFF=0; fi
+  _eig_load_tips
+  EIG_POS=10 EIG_SHOWN=0 EIG_PH_SEEN=-1 EIG_PH_T0=0 EIG_STATUS="Preparing your disk" EIG_PHID=prepare
+  _eig_now; EIG_T0=$EIG_NOW_CS
+  if [[ -z $EIG_EVENTS ]]; then _eig_layout; _eig_static; _eig_flush; fi
+  _eig_bands   # reads the package sizes (a second or two); the logo is already on screen
+  # Hold the log open. At EOF read returns immediately, so quiet frames
+  # launch neither tail nor awk. Keep incomplete CR/LF records for next time.
+  exec {logfd}<"$log" || return 1
+  while [[ ! -e $run/rc ]]; do
+    if (( frame % 2 == 0 )); then
+      LC_ALL=C read -r -N 262144 -u "$logfd" chunk || :
+      if [[ -n $chunk ]]; then
+        pending+=$chunk
+        out=$(printf %s "$pending" | LC_ALL=C "$awk" -v ph="$ph" -v dn="$dn" \
+          -v dN="$dN" -v ii="$ii" -v iN="$iN" -v cc="$cc" -v st="$st" -v done="$done" "$EIG_AWK" 2>/dev/null)
+        read -ra v <<<"$out"
+        if (( ${#v[@]} == 9 )); then
+          ph=${v[0]} dn=${v[1]} dN=${v[2]} ii=${v[3]} iN=${v[4]} cc=${v[5]} st=${v[6]} done=${v[7]}
+          local LC_ALL=C
+          pending=${pending:v[8]}
+          LC_ALL=C.UTF-8
+        fi
+      fi
+      (( ph >= 1 )) && : >"$run/disk"   # from the first disk step on, the disk may have been changed
+      _eig_target
+      if [[ -n $EIG_EVENTS ]]; then   # at most 5 events a second, only when something changed
+        EIG_SHOWN=$EIG_POS; (( EIG_SHOWN > 999 )) && EIG_SHOWN=999
+        if [[ $EIG_SHOWN != "$lastpm" || $EIG_STATUS != "$lastlabel" ]]; then
+          _eig_emit "$EIG_SHOWN" "$EIG_STATUS" "$EIG_PHID"
+          lastpm=$EIG_SHOWN lastlabel=$EIG_STATUS
+        fi
+      fi
+    fi
+    if [[ -z $EIG_EVENTS ]]; then
+      if (( frame % 10 == 9 )); then   # the console can change size late (GPU driver taking over, font)
+        size=$(stty size <"$EIG_TTY" 2>/dev/null)
+        [[ -n $size && $size != "$EIG_SIZE" ]] && { _eig_layout; _eig_static; }
+      fi
+      (( EIG_SHOWN < EIG_POS )) && EIG_SHOWN=$(( EIG_SHOWN + (EIG_POS - EIG_SHOWN + 3) / 4 ))   # ease
+      (( EIG_SHOWN > 999 )) && EIG_SHOWN=999   # only success completes the logo
+      _eig_draw "$frame"
+    fi
+    frame=$(( frame + 1 ))
+    sleep 0.1
+  done
+  exec {logfd}<&-
+  rc=$(<"$run/rc")
+  if [[ $rc == 0 && -z $EIG_EVENTS ]]; then   # finish the fill in a few quick frames, then the solid logo
+    while (( EIG_SHOWN < 1000 )); do
+      EIG_SHOWN=$(( EIG_SHOWN + (1000 - EIG_SHOWN + 4) / 5 )); (( EIG_SHOWN > 1000 - 20 )) && EIG_SHOWN=1000
+      _eig_draw 1; sleep 0.03
+    done
+    EIG_STATUS="Done"
+    _eig_cols 0 "$EIG_W" 32; _eig_draw 1
+  fi
+  printf '%s\t%s\n' "$EIG_SHOWN" "$EIG_STATUS" >"$run/last"
+}
+
+eig_progress_run() {
+  local log=$1 rc=0 jpid rpid saved=""
+  shift
+  EIG_RUN=$(mktemp -d /run/eigindos-progress.XXXXXX 2>/dev/null || mktemp -d)
+  if [[ -z $EIG_EVENTS ]]; then
+    saved=$(stty -g <"$EIG_TTY" 2>/dev/null) || saved=""
+    stty -echo <"$EIG_TTY" 2>/dev/null || true   # keys pressed meanwhile must not print over the screen
+  fi
+  "$@" >>"$log" 2>&1 </dev/null &
+  jpid=$!
+  _eig_render "$log" "$EIG_RUN" &
+  rpid=$!
+  wait "$jpid" || rc=$?
+  echo "$rc" >"$EIG_RUN/rc"
+  wait "$rpid" || true
+  if [[ -n $saved ]]; then stty "$saved" <"$EIG_TTY" 2>/dev/null || true; fi
+  return "$rc"
+}
+
+_eig_lastlines() {   # LOG: the last lines worth reading into lines[]: escapes, pacman's bars and bug-report hints removed
+  mapfile -t lines < <(sed 's/\x1b\[[0-9;?]*[ -\/]*[@-~]//g; s/\x1b.//g; s/\r/\n/g' "$1" 2>/dev/null |
+    grep -avE '^[[:space:]]*$|\[[#-]+\]|%[[:space:]]*$|A log file has been created|Please submit this issue|archinstall share-log' |
+    tail -n 8)
+}
+
+_eig_failed_event() {   # LOG STATUS
+  local view=/var/log/archinstall/install.log touched=false json="" line
+  local -a lines
+  [[ -r $view ]] || view=$1
+  _eig_lastlines "$view"
+  [[ -e $EIG_RUN/disk ]] && touched=true
+  for line in "${lines[@]}"; do json+=${json:+,}\"$(_eig_json "$line")\"; done
+  printf '{"type":"failed","code":%d,"disk_touched":%s,"log":[%s]}\n' "${2:-1}" "$touched" "$json" >>"$EIG_EVENTS"
+}
+
+_eig_failed() {   # LOG STATUS
+  _eig_init
+  [[ -n $EIG_EVENTS ]] && { _eig_failed_event "$1" "$2"; return 0; }
+  local log=$1 status=$2 pm=0 what="" choice row left line view
+  local -a lines
+  [[ -r $EIG_RUN/last ]] && IFS=$'\t' read -r pm what <"$EIG_RUN/last"
+  [[ $pm =~ ^[0-9]+$ ]] || pm=0
+  _eig_lastlines "$log"
+  view=/var/log/archinstall/install.log; [[ -r $view ]] || view=$log
+  while :; do
+    _eig_layout
+    EIG_BUF=$'\e[0m\e[?25l\e[H\e[2J'
+    _eig_cols 0 "$EIG_W" 90
+    _eig_cols 0 "$(( pm * EIG_W / 1000 ))" 31   # the logo stops, red, where the install stopped
+    _eig_text "$EIG_ROW_PCT" "EigindOS could not be installed" "1;31"
+    _eig_text "$EIG_ROW_STATUS" "It stopped while: ${what:-Getting ready} (exit $status)" 0
+    left=$(( (EIG_COLS - 80) / 2 + 1 )); (( left < 2 )) && left=2
+    row=$(( EIG_ROW_STATUS + 2 ))
+    for line in "${lines[@]}"; do
+      (( ${#line} > EIG_COLS - left - 1 )) && line="${line:0:EIG_COLS-left-4}..."
+      EIG_BUF+=$'\e['"$row;${left}H"$'\e[90m'"$line"$'\e[0m'
+      row=$(( row + 1 ))
+    done
+    EIG_BUF+=$'\e['"$(( row + 1 ));1H"
+    _eig_flush
+    choice=$(gum choose --padding "0 0 0 $(( (EIG_COLS - 20) / 2 ))" \
+      "View the full log" "Open a shell" "Reboot" "Power off" <"$EIG_TTY" 2>"$EIG_TTY")
+    case $choice in
+      "View the full log") printf '\e[?25h' >&"$EIG_FD"; less -R +G "$view" <"$EIG_TTY" >"$EIG_TTY" 2>&1 ;;
+      Reboot) systemctl reboot; return 0 ;;
+      "Power off") systemctl poweroff; return 0 ;;
+      *) printf '\e[0m\e[H\e[2J\e[?25h' >&"$EIG_FD"; return 0 ;;
+    esac
+  done
+}
+eig_progress_failed() { ( _eig_failed "$@" ); return 0; }
+
+_eig_done() {   # TITLE NOTE
+  _eig_init
+  _eig_layout
+  EIG_BUF=$'\e[0m\e[?25l\e[H\e[2J'
+  _eig_cols 0 "$EIG_W" 32
+  _eig_text "$EIG_ROW_PCT" "$1" "1;37"
+  _eig_text "$EIG_ROW_STATUS" "Remove the USB drive, then press Return to restart." 0
+  EIG_BUF+=$'\e['"$EIG_ROW_TIP;1H"
+  _eig_flush
+  while read -rsn1 -t 0.05 _ <"$EIG_TTY"; do :; done   # keys pressed during the install must not count
+  # reboot by itself after a 15 second countdown; any key reboots at once
+  local n
+  for (( n = 15; n > 0; n-- )); do
+    _eig_text "$EIG_ROW_TIP" "Restarting in $n... (any key restarts now)" 36
+    _eig_flush
+    read -rsn1 -t 1 _ <"$EIG_TTY" && break
+  done
+  _eig_text "$EIG_ROW_TIP" "Restarting..." 36
+  _eig_flush
+  return 0
+}
+eig_progress_done() {
+  if [[ -n $EIG_EVENTS ]]; then   # the graphical installer shows its own done screen and restarts itself
+    _eig_emit 1000 "Finishing up" finish
+    printf '{"type":"done"}\n' >>"$EIG_EVENTS"
+    return 0
+  fi
+  ( _eig_done "$@" )
+}

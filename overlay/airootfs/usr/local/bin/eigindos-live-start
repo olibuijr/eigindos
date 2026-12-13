@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Entry point of the live medium (called from root's .zlogin on tty1): the graphical installer in a sway kiosk,
+# the text installer as the fallback. Add vmui=tui to the kernel command line to force the text installer.
+set -euo pipefail
+
+[[ $(tty) == /dev/tty1 ]] || exit 0
+GUI=/usr/local/bin/eigindos-installer
+SHARE=/usr/share/eigindos
+RUN=/run/eigindos
+mkdir -p "$RUN"
+
+# loading screen first (boot messages are hidden): Tokyo Night colors, centered
+setfont ter-v22b 2>/dev/null || true
+printf '\033]P01a1b26\033]P29ece6a\033]P7a9b1d6\033]P8414868\033[0m\033[?25l\033[H\033[2J'
+read -r rows cols < <(stty size)
+msg="EigindOS  ·  Installer loading"
+printf '\033[%d;%dH\033[32m%s\033[90m ...\033[0m' $((rows / 2)) $(( (cols - ${#msg} - 4) / 2 )) "$msg"
+
+if [[ -x $GUI ]] && ! grep -qw vmui=tui /proc/cmdline; then
+  export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+  mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+  export WLR_RENDERER_ALLOW_SOFTWARE=1   # no usable GPU: fall back to software rendering instead of failing
+  cat >"$RUN/sway.conf" <<SWAY
+output * bg #1a1b26 solid_color
+default_border none
+default_floating_border none
+input type:keyboard xkb_layout is
+for_window [app_id="eigindos-installer"] fullscreen enable
+exec "EIG_INSTALLER_DIR=$SHARE/installer $GUI >$RUN/gui.log 2>&1; swaymsg exit"
+SWAY
+  printf '\033[H\033[2J'
+  # the GUI writes {"type":"done"} to $RUN/events.jsonl when the install finished (it then restarts the machine)
+  if sway -c "$RUN/sway.conf" >"$RUN/sway.log" 2>&1 && grep -q '"type":"done"' "$RUN/events.jsonl" 2>/dev/null; then
+    exit 0
+  fi
+fi
+
+# fallback (no GUI, vmui=tui, sway failed or the GUI quit before finishing): the text installer
+printf '\033[?25h\033[H\033[2J'
+eigindos-install || true
+echo; echo "Installer stopped. Run eigindos-install to start it again."

@@ -1,0 +1,14 @@
+work/
+out/
+*.iso
+# built and downloaded packages (rebuilt with makepkg, bin/fetch-t2, or copied from the mac: packages/apple-t2/README.md)
+*.pkg.tar.zst
+*.pkg.tar.zst.sig
+# makepkg and cargo build output
+packages/*/src/
+!packages/eigindos-shortcuts/src/
+packages/*/pkg/
+packages/*/build.log
+packages/cosmic-greeter/cosmic-greeter/
+target/
+__pycache__/
