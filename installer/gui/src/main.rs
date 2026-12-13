@@ -604,6 +604,7 @@ impl App {
             "base" => fl!("phase-base"),
             "setup" => fl!("phase-setup"),
             "finish" => fl!("phase-finish"),
+            "network" => fl!("phase-network"),
             _ => fl!("phase-prepare"),
         }
     }
