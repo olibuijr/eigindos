@@ -39,7 +39,7 @@ Screenshots taken in a QEMU virtual machine installing the release ISO.
 
 ### Boot
 
-| Boot menu (shown when a key is held) | Splash | Login |
+| Boot menu (shown when a key is pressed during boot) | Splash | Login |
 | :---: | :---: | :---: |
 | ![Limine boot menu with the EigindOS entry](docs/screenshots/boot-menu.png) | ![Plymouth splash with the EigindOS logo](docs/screenshots/boot-splash.png) | ![COSMIC login screen with clock, user and Icelandic layout indicator](docs/screenshots/login.png) |
 

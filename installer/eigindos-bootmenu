@@ -26,12 +26,37 @@ for p in $(cat /usr/lib/eigindos/kernel-params.d/*.conf 2>/dev/null) quiet splas
   case " $cmdline $add " in *" $p "*) ;; *) add="$add $p" ;; esac
 done
 [ -z "$add" ] || body=$(printf '%s\n' "$body" | sed "s|^\([[:space:]]*cmdline:.*\)$|\1$add|")
+# theme (eigindos-settings): blurred Dettifoss background with the logo, Terminus Bold at 2x, Tokyo Night colours.
+# The files go on the ESP because Limine reads only from there; without them the plain dark menu is written.
+theme=/usr/share/eigindos/boot
+esp=$(dirname "$(dirname "$(dirname "$conf")")")   # /boot/EFI/arch-limine/limine.conf -> /boot
+case $conf in /boot/limine/*) esp=/boot ;; /boot/limine.conf) esp=/boot ;; esac
+themed=no
+if [ -f "$theme/background.png" ] && [ -f "$theme/font.bin" ]; then
+  install -d "$esp/eigindos" && install -m644 "$theme/background.png" "$theme/font.bin" "$esp/eigindos/" && themed=yes
+fi
 {
   echo "quiet: yes"
   echo "timeout: 2"
-  echo "term_background: 001a1b26"
-  echo "interface_branding: EigindOS"
-  echo "interface_branding_colour: 5fafff"
+  if [ "$themed" = yes ]; then
+    echo "interface_resolution: 1920x1080"
+    echo "wallpaper: boot():/eigindos/background.png"
+    echo "wallpaper_style: stretched"
+    echo "backdrop: 1a1b26"
+    echo "term_font: boot():/eigindos/font.bin"
+    echo "term_font_scale: 2x2"
+    echo "term_margin: 0"
+    echo "term_margin_gradient: 0"
+    echo "term_background: ff1a1b26"
+    echo "term_foreground: 7aa2f7"
+    echo "term_palette: 1a1b26;f7768e;9ece6a;e0af68;7aa2f7;bb9af7;7dcfff;7aa2f7"
+    echo "term_palette_bright: 414868;f7768e;9ece6a;e0af68;7aa2f7;bb9af7;7dcfff;7aa2f7"
+    echo "interface_branding:"
+  else
+    echo "term_background: 001a1b26"
+    echo "interface_branding: EigindOS"
+    echo "interface_branding_colour: 5fafff"
+  fi
   echo "interface_help_hidden: yes"
   echo "editor_enabled: no"
   echo

@@ -3,8 +3,8 @@
 # zram sized to RAM (max 16 GB) and swap sysctls. Stock Arch kernel; scx-scheds is shipped but left disabled.
 pkgname=eigindos-settings
 pkgver=0.1.0
-pkgrel=1
-pkgdesc="EigindOS performance defaults (zram and swap tuning)"
+pkgrel=2
+pkgdesc="EigindOS defaults: zram and swap tuning, boot menu theme"
 arch=(any)
 license=(MIT)
 depends=(zram-generator systemd)
@@ -14,4 +14,7 @@ sha256sums=('SKIP' 'SKIP')
 package() {
   install -Dm644 "$srcdir/zram-generator.conf" "$pkgdir/usr/lib/systemd/zram-generator.conf"
   install -Dm644 "$srcdir/70-eigindos.conf" "$pkgdir/usr/lib/sysctl.d/70-eigindos.conf"
+  # Limine boot menu theme (branding/boot/make), copied to the ESP by eigindos-bootmenu
+  install -Dm644 "$startdir/../../branding/boot/background.png" "$pkgdir/usr/share/eigindos/boot/background.png"
+  install -Dm644 "$startdir/../../branding/boot/font.bin" "$pkgdir/usr/share/eigindos/boot/font.bin"
 }
