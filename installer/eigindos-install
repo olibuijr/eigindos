@@ -346,10 +346,22 @@ else
   password_hash=$(openssl passwd -6 -stdin <<<"$password"); password=""
 fi
 
+wait_keyring() { # the live keyring must exist before pacman runs, or pacman fails with "keyring is not writable"
+  # pacman-init.service creates and fills it at boot (pacman-key --init, --populate). On a slow machine it can
+  # still be running when the installation starts. Starting the finished oneshot is a no-op; a running one is
+  # waited for; a failed one runs again. If the keyring is still missing, create it here.
+  echo "Waiting for the pacman keyring" >>"$LOG"
+  systemctl start pacman-init.service >>"$LOG" 2>&1 || echo "pacman-init.service failed; creating the keyring here" >>"$LOG"
+  if ! pacman-key --list-keys >/dev/null 2>&1 || [[ ! -s /etc/pacman.d/gnupg/trustdb.gpg ]]; then
+    { pacman-key --init && pacman-key --populate archlinux; } >>"$LOG" 2>&1 || die "the pacman keyring could not be created (see $LOG)"
+  fi
+}
+
 # --- packages: from the offline repository on the install medium when there is one (no downloads) ---
 OFFLINE_REPO=/run/eigindos/repo/x86_64
 fix_clock
 [[ -z $EVENTS ]] || printf '{"type":"progress","pm":0,"label":"Preparing the installation","phase":"prepare"}\n' >>"$EVENTS"
+wait_keyring
 if [[ -r $OFFLINE_REPO/core.db ]]; then
   OFFLINE=1
   systemctl stop reflector.service archlinux-keyring-wkd-sync.timer archlinux-keyring-wkd-sync.service 2>/dev/null || true

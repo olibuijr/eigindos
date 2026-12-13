@@ -1,6 +1,6 @@
 # Maintainer: EigindOS
 pkgname=eigind-launcher
-pkgver=0.2.12
+pkgver=0.2.13
 pkgrel=1
 pkgdesc="Browse, install and open Eigind apps"
 arch=(x86_64)
@@ -8,7 +8,7 @@ url="https://apps.olibuijr.com"
 depends=(glibc libsecret libxkbcommon wayland vulkan-icd-loader)
 options=(!strip !debug)
 source=("$url/download/$pkgname-$pkgver-linux-x86_64.tar.gz")
-sha256sums=('c24f9aec00872bdc95f342920e4de8e40ee7f5e78135596b62310d169dc5ad26')
+sha256sums=('d43ac1f22b0e7f540d49247a6cdd0e1042a9fe495d92e18411575cb0fa662052')
 
 package() {
   install -Dm755 "$srcdir/$pkgname/$pkgname" "$pkgdir/usr/lib/$pkgname/$pkgname"
