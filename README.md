@@ -11,6 +11,8 @@
 
 </div>
 
+![The EigindOS desktop: COSMIC with the Dettifoss wallpaper](docs/screenshots/desktop.png)
+
 EigindOS is a distribution built on Arch Linux. It ships a graphical installer, the COSMIC desktop with sensible
 defaults, a silent Plymouth boot, and the drivers a machine needs, picked for that machine at install time.
 Everything installs from an offline package repository on the USB stick, so no network is needed during installation.
@@ -21,6 +23,7 @@ Branding lives only in EigindOS's own files and packages.
 
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Hardware support](#hardware-support)
 - [Installing](#installing)
@@ -30,6 +33,47 @@ Branding lives only in EigindOS's own files and packages.
 - [Contributing](#contributing)
 - [License](#license)
 
+## Screenshots
+
+Screenshots taken in a QEMU virtual machine installing the release ISO.
+
+### Boot
+
+| Boot menu (shown when a key is held) | Splash | Login |
+| :---: | :---: | :---: |
+| ![Limine boot menu with the EigindOS entry](docs/screenshots/boot-menu.png) | ![Plymouth splash with the EigindOS logo](docs/screenshots/boot-splash.png) | ![COSMIC login screen with clock, user and Icelandic layout indicator](docs/screenshots/login.png) |
+
+### Installing
+
+The live USB boots straight into the installer. Four steps: language and keyboard, disk, account, and confirmation.
+The installer then copies the system from the USB in about a minute.
+
+| Welcome | Account |
+| :---: | :---: |
+| ![Installer welcome: language and keyboard](docs/screenshots/installer-welcome.png) | ![Installer account step with name, username, password and computer name](docs/screenshots/installer-account.png) |
+| **Confirm** | **Installing** |
+| ![Installer asks to confirm erasing the disk](docs/screenshots/installer-erase.png) | ![Install progress: the logo fills in as the system is copied](docs/screenshots/installer-progress.png) |
+
+### First login and desktop
+
+The first login shows a short keyboard shortcuts guide; after that, it is a clean COSMIC desktop with the dock pinned to
+Firefox, Thunderbird, Files, Text Editor, Terminal, Eigind Launcher, COSMIC Store and Settings.
+
+![First login: the keyboard shortcuts guide over the desktop](docs/screenshots/first-login.png)
+
+### Eigind Launcher
+
+Eigind Launcher is pinned in the dock and installs Eigind's desktop apps (Writer, Sheets, Slides, Photo, Vector, Layout
+and more) with one click: it downloads the app, checks its size and SHA-256, and keeps it updated.
+
+| Discover | Installing Eigind Writer |
+| :---: | :---: |
+| ![Eigind Launcher's Discover page with Eigind Writer featured](docs/screenshots/launcher-discover.png) | ![Eigind Writer downloading in Eigind Launcher](docs/screenshots/launcher-installing.png) |
+
+Eigind Writer, installed from the launcher, editing a document:
+
+![Eigind Writer with the Open Studio Handbook template open](docs/screenshots/writer.png)
+
 ## Features
 
 - **Offline install.** The ISO carries a complete, signature-checked Arch package repository. Installing takes about a
@@ -37,7 +81,8 @@ Branding lives only in EigindOS's own files and packages.
 - **Graphical installer** (Rust, `installer/gui`) with a keyboard-driven text installer as fallback
   (`installer/eigindos-install`). The disk picker refuses mounted, too-small or changed disks.
 - **COSMIC desktop** with a branded greeter, Plymouth splash and Limine boot menu, a keyboard shortcuts guide on first
-  login, Firefox, Thunderbird, Flathub in COSMIC Store, and Eigind Launcher.
+  login, Firefox, Thunderbird, and Flathub in COSMIC Store.
+- **Eigind Launcher** installs and updates Eigind's own apps (Writer, Sheets, Slides, Photo and more) in one click.
 - **Plain, predictable base:** UEFI and GPT, a 2 GiB ESP, a Btrfs root (`noatime,compress=zstd:1`), zram swap,
   NetworkManager, PipeWire with realtime scheduling (rtkit), and fstrim.
 - **Performance tuning chosen by benchmark** (`bench/`), not by folklore.
