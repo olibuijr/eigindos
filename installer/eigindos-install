@@ -351,6 +351,12 @@ wait_keyring() { # the live keyring must exist before pacman runs, or pacman fai
   # still be running when the installation starts. Starting the finished oneshot is a no-op; a running one is
   # waited for; a failed one runs again. If the keyring is still missing, create it here.
   echo "Waiting for the pacman keyring" >>"$LOG"
+  # pacman-init runs at low priority so the installer screens stay responsive while it works in the background.
+  # Now the installer needs it: give whatever is still running in it normal priority, or it can take very long.
+  local cg=/sys/fs/cgroup/system.slice/pacman-init.service/cgroup.procs pid
+  if [[ -r $cg ]]; then
+    while read -r pid; do renice -n 0 -p "$pid" >/dev/null 2>&1; ionice -c 2 -n 4 -p "$pid" 2>/dev/null; done <"$cg"
+  fi
   systemctl start pacman-init.service >>"$LOG" 2>&1 || echo "pacman-init.service failed; creating the keyring here" >>"$LOG"
   if ! pacman-key --list-keys >/dev/null 2>&1 || [[ ! -s /etc/pacman.d/gnupg/trustdb.gpg ]]; then
     { pacman-key --init && pacman-key --populate archlinux; } >>"$LOG" 2>&1 || die "the pacman keyring could not be created (see $LOG)"
