@@ -109,18 +109,83 @@ project's Arch repository.
 > The installer **erases the whole selected drive**. It needs an unmounted drive of at least 16 GiB. Back up first.
 > Disk encryption and dual boot are not supported yet.
 
-1. Download the latest ISO from [Releases](https://github.com/olibuijr/eigindos/releases/latest) (or build it, see below).
-   It is split into parts because of GitHub's 2 GiB file limit: join them with
-   `cat eigindos-*.iso.part* > eigindos.iso` and check with `sha256sum -c --ignore-missing SHA256SUMS`.
-2. Write it to a USB stick (replace `/dev/sdX` with the stick, **not** your system disk; check with `lsblk`):
+You need a USB stick of at least 8 GB (it will be erased too) and a 64-bit PC or Intel Mac that boots in UEFI mode.
+No internet connection is needed: every package is on the ISO.
 
-   ```sh
-   sudo dd if=eigindos-YYYY.MM.DD-x86_64.iso of=/dev/sdX bs=4M oflag=direct conv=fsync status=progress
-   ```
+### 1. Download the ISO
 
-3. Boot from the stick in UEFI mode. On a T2 Mac, first allow booting from external media with no security in the
-   Startup Security Utility (macOS Recovery), then hold <kbd>Option</kbd> at power-on and pick **EFI Boot**.
-4. Follow the installer: language and keyboard, your account, the disk, then **Erase and install**.
+Get the three `.iso.partN` files and `SHA256SUMS` from the
+[latest release](https://github.com/olibuijr/eigindos/releases/latest). The ISO is split because GitHub limits each
+file to 2 GiB. Join the parts and check the result:
+
+- **Linux and macOS** (Terminal, in the download folder):
+
+  ```sh
+  cat eigindos-*.iso.part0 eigindos-*.iso.part1 eigindos-*.iso.part2 > eigindos.iso
+  shasum -a 256 eigindos.iso        # or: sha256sum eigindos.iso
+  ```
+
+- **Windows** (Command Prompt, in the download folder):
+
+  ```bat
+  copy /b eigindos-2026.12.13-x86_64.iso.part0 + eigindos-2026.12.13-x86_64.iso.part1 + eigindos-2026.12.13-x86_64.iso.part2 eigindos.iso
+  certutil -hashfile eigindos.iso SHA256
+  ```
+
+The hash must match the `.iso` line in `SHA256SUMS`. If it does not, download the parts again.
+
+### 2. Write it to a USB stick
+
+Write the image to the whole stick, not to a partition and not as a copied file.
+
+- **Any system:** [balenaEtcher](https://etcher.balena.io): *Flash from file*, pick `eigindos.iso`, pick the stick,
+  *Flash*.
+- **Windows:** [Rufus](https://rufus.ie): pick the stick and `eigindos.iso`, *Start*, and choose **Write in DD Image
+  mode** when asked.
+- **Linux:** find the stick with `lsblk` (for example `/dev/sdb`; **not** your system disk), then:
+
+  ```sh
+  sudo dd if=eigindos.iso of=/dev/sdX bs=4M oflag=direct conv=fsync status=progress
+  ```
+
+- **macOS:** find the stick with `diskutil list` (for example `/dev/disk4`), then:
+
+  ```sh
+  diskutil unmountDisk /dev/diskN
+  sudo dd if=eigindos.iso of=/dev/rdiskN bs=4m
+  ```
+
+### 3. Boot from the stick
+
+1. Plug the stick in and turn the computer on (or restart it).
+2. Open the firmware's one-time boot menu and choose the USB stick, listed by brand or as *UEFI: USB …*. The key
+   depends on the maker: <kbd>F12</kbd> (Lenovo, Dell, Acer), <kbd>F11</kbd> (MSI, ASRock), <kbd>F8</kbd> (ASUS),
+   <kbd>F9</kbd> (HP) or <kbd>Esc</kbd>.
+3. If the stick is not listed or will not start, enter the firmware setup (usually <kbd>F2</kbd> or <kbd>Del</kbd>),
+   **turn off Secure Boot** (the ISO is not signed yet), make sure UEFI boot is enabled, save and try again.
+4. **T2 Macs** (2018 to 2020 Intel models): start macOS Recovery (hold <kbd>⌘</kbd>+<kbd>R</kbd>), open
+   *Utilities → Startup Security Utility*, choose **No Security** and **Allow booting from external media**. Then turn
+   the Mac on holding <kbd>Option</kbd> and pick **EFI Boot**. The stick boots the Mac kernel by itself, so the
+   keyboard and trackpad work in the installer.
+
+The installer starts by itself after about half a minute.
+
+### 4. Run the installer
+
+1. **Welcome:** choose the language and keyboard layout. Type in the test field to check the layout.
+2. **Disk:** choose the drive to install to. Its size and what is on it now are shown.
+3. **Account:** your name, a username and a password. The computer name is filled in; *Change* edits it. This user
+   is an administrator (`sudo`).
+4. **Erase this disk?** Check the drive once more, then **Erase and Install**.
+
+Copying takes a few minutes. Keep the computer plugged in. When it is done, remove the USB stick and restart.
+
+### 5. First start
+
+The computer starts EigindOS straight away; press any key during start-up to see the boot menu. The first start
+logs you in automatically and shows a short keyboard shortcuts guide. Later starts show the login screen.
+
+Updates come from Arch Linux: open a terminal and run `sudo pacman -Syu`.
 
 ### Unattended installs
 
