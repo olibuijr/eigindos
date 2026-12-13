@@ -194,7 +194,13 @@ Write the image to the whole stick, not to a partition and not as a copied file.
    the Mac on holding <kbd>Option</kbd> and pick **EFI Boot**. The stick boots the Mac kernel by itself, so the
    keyboard and trackpad work in the installer.
 
-The installer starts by itself after about half a minute.
+The installer starts automatically. On images built from this checkout, the UEFI menu offers
+**EigindOS installer (Safe graphics)** for four seconds. Press **G** or select it with the arrow keys
+if the graphical installer lags. It keeps the full account setup, including Eigind ID, and tries
+software composition and a lower supported display mode. It only changes the live session.
+
+Press **F8** on any installer page to toggle the wallpaper without clearing the form. This is a
+quick way to reduce drawing work without rebooting. These options are newer than build 3.
 
 ### 4. Run the installer
 
@@ -248,6 +254,13 @@ git clone https://github.com/olibuijr/eigindos.git && cd eigindos
 4. **Build the graphical installer:** `cargo build --locked --release --manifest-path installer/gui/Cargo.toml`.
 5. **Build the ISO:** `VMDIR=/path/to/workdir bin/build-iso`. The ISO lands in `out/` (about 3.8 GB, roughly 2 minutes).
 
+For a limited rebuild of an existing trusted EigindOS image, run
+`bin/remaster-installer previous.iso EXPECTED_SHA256 out/test.iso` on the build node.
+It replaces the graphical installer, kiosk startup script, identity helper, login package and
+UEFI menu, then verifies both boot entries and the live filesystem. Build the GUI and a single
+`eigind-id-login` package first. This path preserves the base image's boot UUID, kernels, drivers
+and other packages. Use the full build when those inputs or the installation backend change.
+
 ## Repository layout
 
 | Path | What it is |
@@ -273,6 +286,8 @@ git clone https://github.com/olibuijr/eigindos.git && cd eigindos
 python3 tests/test_disks.py
 python3 tests/test_eigind_id.py
 bash tests/test-progress.sh
+bash tests/test-kiosk.sh
+bash tests/test-grub.sh
 bash bench/test-cyclictest.sh
 cargo test --locked --manifest-path installer/gui/Cargo.toml
 ```

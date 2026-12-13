@@ -5,6 +5,8 @@ next = Áfram
 back = Til baka
 
 # Welcome
+simple-graphics = Einföld birting (F8)
+show-wallpaper = Sýna bakgrunnsmynd (F8)
 welcome-title = Velkomin í EigindOS
 language = Tungumál
 keyboard = Lyklaborð

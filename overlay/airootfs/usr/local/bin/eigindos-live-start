@@ -20,19 +20,31 @@ if [[ -x $GUI ]] && ! grep -qw vmui=tui /proc/cmdline; then
   export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
   mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
   export WLR_RENDERER_ALLOW_SOFTWARE=1   # no usable GPU: fall back to software rendering instead of failing
+  export EIG_LIVE_GRAPHICS=auto
+  if grep -qw vmui=safe /proc/cmdline; then
+    # Keep the full account workflow, bypass GPU composition and atomic page flips.
+    export EIG_LIVE_GRAPHICS=safe WLR_RENDERER=pixman WLR_DRM_NO_ATOMIC=1
+  fi
   cat >"$RUN/sway.conf" <<SWAY
 output * bg #1a1b26 solid_color
 default_border none
 default_floating_border none
 input type:keyboard xkb_layout is
-for_window [app_id="eigindos-installer"] fullscreen enable
-exec "EIG_INSTALLER_DIR=$SHARE/installer $GUI >$RUN/gui.log 2>&1; swaymsg exit"
+for_window [app_id="^is[.]eigindos[.]Installer$"] fullscreen enable
+exec "touch $RUN/gui-started; EIG_INSTALLER_DIR=$SHARE/installer $GUI >$RUN/gui.log 2>&1; swaymsg exit"
 SWAY
   printf '\033[H\033[2J'
   # the GUI writes {"type":"done"} to $RUN/events.jsonl when the install finished (it then restarts the machine)
-  if sway -c "$RUN/sway.conf" >"$RUN/sway.log" 2>&1 && grep -q '"type":"done"' "$RUN/events.jsonl" 2>/dev/null; then
-    exit 0
+  rm -f "$RUN/gui-started"
+  if ! sway -c "$RUN/sway.conf" >"$RUN/sway.log" 2>&1; then
+    # A driver may require atomic modesetting. Retry only before GUI startup,
+    # never while an installation could already be in progress.
+    if [[ $EIG_LIVE_GRAPHICS == safe && ! -e $RUN/gui-started ]]; then
+      unset WLR_RENDERER WLR_DRM_NO_ATOMIC
+      sway -c "$RUN/sway.conf" >"$RUN/sway-retry.log" 2>&1 || true
+    fi
   fi
+  if grep -q '"type":"done"' "$RUN/events.jsonl" 2>/dev/null; then exit 0; fi
 fi
 
 # fallback (no GUI, vmui=tui, sway failed or the GUI quit before finishing): the text installer

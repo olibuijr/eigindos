@@ -1,0 +1,21 @@
+[Unit]
+Description=Verify the calling user's Eigind ID for screen unlock
+
+[Service]
+ExecStart=/usr/bin/python -I /usr/lib/eigind-id/eigind-id.py unlock
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=90
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+# chpasswd may refresh the caller's local verifier after a remote password change.
+ReadWritePaths=/etc
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

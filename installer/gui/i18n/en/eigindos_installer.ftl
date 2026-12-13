@@ -5,6 +5,8 @@ next = Next
 back = Back
 
 # Welcome
+simple-graphics = Simple graphics (F8)
+show-wallpaper = Show wallpaper (F8)
 welcome-title = Welcome to EigindOS
 language = Language
 keyboard = Keyboard

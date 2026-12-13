@@ -1,5 +1,6 @@
 // EigindOS graphical installer.
 
+mod graphics;
 mod localize;
 #[path = "core.rs"]
 mod logic;
@@ -331,6 +332,7 @@ pub enum Message {
     Reboot,
     Retry,
     ToggleDetails,
+    ToggleBackdrop,
 }
 
 pub struct App {
@@ -374,7 +376,7 @@ pub struct App {
     logo: Logo,
     logo_full: widget::image::Handle,
     logo_progress: widget::image::Handle,
-    backdrop: widget::image::Handle,
+    backdrop: Option<widget::image::Handle>,
     icons: Icons,
     qa: bool,
 }
@@ -680,7 +682,7 @@ impl Application for App {
             logo,
             logo_full,
             logo_progress,
-            backdrop: backdrop(),
+            backdrop: (!graphics::simple()).then(backdrop),
             icons: Icons::new(),
             qa: qa_enabled(),
         };
@@ -737,6 +739,10 @@ impl Application for App {
                 }
             }
             Message::Noop => {}
+            Message::ToggleBackdrop => {
+                self.backdrop = self.backdrop.is_none().then(backdrop);
+                eprintln!("simple graphics {}", self.backdrop.is_none());
+            }
             Message::SetLang(l) => {
                 self.lang = l;
                 localize::set_language(l);
@@ -928,6 +934,13 @@ impl Application for App {
             _id: iced::window::Id,
         ) -> Option<Message> {
             use iced::keyboard::{key::Named, Event as K, Key};
+            // Toggle once on release, even with key repeat or an input focused.
+            if let iced::Event::Keyboard(K::KeyReleased {
+                key: Key::Named(Named::F8), ..
+            }) = &ev
+            {
+                return Some(Message::ToggleBackdrop);
+            }
             if let iced::Event::Keyboard(K::KeyPressed {
                 key: Key::Named(n), ..
             }) = ev
@@ -965,10 +978,17 @@ impl Application for App {
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill);
-        let backdrop = widget::image(self.backdrop.clone())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .content_fit(iced::ContentFit::Cover);
+        // Keep the page at the same tree index on F8, preserving text input focus.
+        // The blurred wallpaper does not need per-pixel interpolation.
+        let backdrop: Element<'_, Message> = match &self.backdrop {
+            Some(image) => widget::image(image.clone())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .filter_method(iced::widget::image::FilterMethod::Nearest)
+                .content_fit(iced::ContentFit::Cover)
+                .into(),
+            None => widget::space::horizontal().height(Length::Fill).into(),
+        };
         iced::widget::stack![backdrop, page].into()
     }
 }
@@ -1279,7 +1299,12 @@ impl App {
                     .on_input(Message::TryInput)
                     .on_submit(|_| Message::Enter),
             );
-        (body.into(), self.footer(None, Some(self.next_button())))
+        let toggle = widget::button::link(if self.backdrop.is_some() {
+            fl!("simple-graphics")
+        } else {
+            fl!("show-wallpaper")
+        }).on_press(Message::ToggleBackdrop);
+        (body.into(), self.footer(Some(toggle.into()), Some(self.next_button())))
     }
 
     fn view_disk(&self) -> (Element<'_, Message>, Element<'_, Message>) {

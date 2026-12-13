@@ -17,6 +17,7 @@ import resource
 import secrets
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -171,7 +172,11 @@ def configure_pam():
         anchor = '-auth      [success=2 default=ignore]  pam_systemd_home.so'
         change = '-password  [success=1 default=ignore]  pam_systemd_home.so'
         check(text.count(anchor) == text.count(change) == 1)
-        text = text.replace(anchor, 'auth       [success=ok ignore=ignore default=die] pam_eigind.so\n' + anchor)
+        # Failed verification jumps over homed and unix to Arch's authfail rule.
+        check(re.search(r'^auth\s+\[success=1 default=bad\]\s+pam_unix\.so[^\n]*\n'
+                        r'auth\s+\[default=die\]\s+pam_faillock\.so\s+authfail\b',
+                        text.split(anchor)[1].lstrip(), re.M))
+        text = text.replace(anchor, 'auth       [success=ok ignore=ignore default=2] pam_eigind.so\n' + anchor)
         text = text.replace(change, 'password   [success=2 ignore=ignore default=die] pam_eigind.so\n' + change)
         text += '\npassword   optional pam_gnome_keyring.so use_authtok\n'
         temp = pam / '.eigind-system-auth'
@@ -276,6 +281,22 @@ def linked(user, action):
             login.close(refresh)
 
 
+def unlock(peer):
+    # The kernel identifies the local caller. There is deliberately no username,
+    # action, password change or desktop-token request in this protocol.
+    creds = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('iII'))
+    _, uid, _ = struct.unpack('iII', creds)
+    check(uid >= 1000)
+    user = pwd.getpwuid(uid).pw_name
+    check(pwd.getpwnam(user).pw_uid == uid and binding(user).is_file())
+    try:
+        linked(user, 'auth')
+    except Exception:
+        time.sleep(2)
+        raise
+    peer.sendall(b'done\n')
+
+
 def secret(client, value=None):
     args = ['lookup'] if value is None else ['store', '--label', 'Eigind ID (' + client + ')']
     result = subprocess.run(['/usr/bin/secret-tool', *args, 'service', 'eigind-id', 'client', client],
@@ -346,7 +367,10 @@ def main():
         desktop()
     else:
         check(os.getuid() == 0)
-        if action == 'enroll':
+        if action == 'unlock':
+            with socket.socket(fileno=os.dup(0)) as peer:
+                unlock(peer)
+        elif action == 'enroll':
             enroll(sys.argv[2], json.load(sys.stdin))
         elif action in ('desktop', 'auth', 'change'):
             linked(sys.argv[2], action)

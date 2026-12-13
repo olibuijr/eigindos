@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Customize the releng GRUB menu for direct EFI boot and loopback media."""
+from pathlib import Path
+import re
+import sys
+
+
+def menu(text):
+    # Desktop media must not probe UARTs. Keep GRUB's normal console and speakup entry.
+    text = re.sub(r'^# Enable serial console\n(?:insmod \w+\n)+if serial [^\n]+\n(?:[ \t]+terminal_[^\n]+\n)+fi\n',
+                  '', text, flags=re.M)
+    if re.search(r'^\s*(?:if\s+)?serial\b', text, re.M):
+        raise ValueError('Unexpected serial console configuration')
+    for key, value in [('timeout', '4'), ('timeout_style', 'menu')]:
+        text, count = re.subn(rf'^(?:set )?{key}=.*$', f'{key}={value}', text, flags=re.M)
+        if count != 1:
+            raise ValueError(f'Expected one {key} in the boot menu')
+    if "--id 'eigind-safe'" in text:
+        return text
+    normal = re.search(r"^menuentry [^\n]+--id 'archlinux' \{\n.*?^\}", text, re.M | re.S)
+    if not normal:
+        raise ValueError('Missing standard installation entry')
+    # Clone the kernel selection and all boot parameters, including image UUID and T2 overrides.
+    safe = re.sub(r'^menuentry "[^"]+"', 'menuentry "EigindOS installer (Safe graphics)" --hotkey g',
+                  normal.group()).replace("--id 'archlinux'", "--id 'eigind-safe'")
+    safe, count = re.subn(r'^(\s*linux\s+\S+)', r'\1 vmui=safe', safe, flags=re.M)
+    if count != 1:
+        raise ValueError('Expected one installer kernel')
+    return text[:normal.end()] + '\n\n' + safe + text[normal.end():]
+
+
+if __name__ == '__main__':
+    for name in sys.argv[1:]:
+        path = Path(name)
+        path.write_text(menu(path.read_text()))

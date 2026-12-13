@@ -1,7 +1,7 @@
 # Maintainer: EigindOS
 pkgname=eigind-id-login
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Eigind ID account login and desktop sign-in for EigindOS"
 arch=(x86_64)
 license=(GPL-3.0-only)
@@ -17,5 +17,8 @@ build() {
 package() {
     install -Dm755 pam_eigind.so "$pkgdir/usr/lib/security/pam_eigind.so"
     install -Dm755 "$startdir/../../installer/eigind-id.py" "$pkgdir/usr/lib/eigind-id/eigind-id.py"
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$startdir"/eigind-unlock{.socket,@.service}
+    install -d "$pkgdir/usr/lib/systemd/system/sockets.target.wants"
+    ln -s ../eigind-unlock.socket "$pkgdir/usr/lib/systemd/system/sockets.target.wants/"
     install -Dm644 "$startdir/eigind-id.desktop" "$pkgdir/etc/xdg/autostart/eigind-id.desktop"
 }

@@ -94,8 +94,7 @@ sed -i "/^file_permissions=(/r $perms" "$P/profiledef.sh"; rm -f "$perms"
 sed -i "s|^airootfs_image_tool_options=.*|airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '9' '-b' '1M')|" "$P/profiledef.sh"
 grep -q "'zstd'" "$P/profiledef.sh" || echo "airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '9' '-b' '1M')" >>"$P/profiledef.sh"
 
-# quiet, flicker-free boot straight into the installer: no boot menu (it shows only while a key is held where
-# the bootloader supports that) and no kernel/systemd/udev messages on the console
+# Keep the kernel and udev quiet after the short UEFI graphics selection menu.
 KPARAMS='quiet loglevel=3 systemd.show_status=false rd.systemd.show_status=false udev.log_level=3 rd.udev.log_level=3 vt.global_cursor_default=0 copytoram=n cow_spacesize=4G'
 add_params() {   # append KPARAMS to every kernel command line that carries the archiso parameters
   local f
@@ -115,10 +114,11 @@ for f in "$P"/syslinux/*.cfg; do
   [[ -f $f ]] && sed -i -E -e 's/^(TIMEOUT)[[:space:]].*/\1 1/' -e 's/^(PROMPT)[[:space:]].*/\1 0/' "$f"
 done
 add_params "$P"/syslinux/archiso_sys-linux.cfg
-# GRUB (also used for UEFI on some media): timeout 0 with a hidden menu boots at once
+# Standard and safe graphics entries must use the same selected kernel.
 for f in "$P"/grub/grub.cfg "$P"/grub/loopback.cfg; do
-  [[ -f $f ]] && sed -i -E -e 's/^(set )?timeout=.*/timeout=0/' -e 's/^(set )?timeout_style=.*/timeout_style=hidden/' "$f"
+  [[ -f $f ]] || continue
   add_params "$f"
+  "$ROOT/bin/installer-grub" "$f"
 done
 grep -q "$KPARAMS" "$P/efiboot/loader/entries/01-archiso-linux.conf" 2>/dev/null || echo "warning: kernel parameters not applied to the UEFI boot entry (releng layout changed?)" >&2
 

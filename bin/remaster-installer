@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Rebuild the live filesystem and EFI menus on an unprivileged Arch build node.
+# Input must be a trusted EigindOS ISO with matching kernels, drivers and package set.
+set -euo pipefail
+[[ $# == 3 ]] || { echo "Usage: $0 previous.iso expected-sha256 new.iso" >&2; exit 2; }
+src=$(realpath "$1")
+dest=$(realpath -m "$3")
+cd "$(dirname "$0")/.."
+[[ ! -e "$dest" && ! -L "$dest" && $2 =~ ^[0-9a-f]{64}$ ]]
+printf '%s  %s\n' "$2" "$src" | sha256sum -c -
+iso_uuid=$(xorriso -indev "$src" -pvd_info -end 2>&1 | awk '/^Creation Time:/{print $3}')
+[[ $iso_uuid =~ ^[0-9]{16}$ ]]
+gui=${CARGO_TARGET_DIR:-installer/gui/target}/release/eigindos-installer
+pkgs=(packages/eigind-id-login/eigind-id-login-*-x86_64.pkg.tar.zst)
+[[ -x "$gui" && ${#pkgs[@]} == 1 && -f ${pkgs[0]} ]]
+tmp=$(mktemp -d "$PWD/work-iso.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+xorriso -osirrox on -indev "$src" -extract /arch/x86_64 "$tmp/base" -extract /boot/grub/grub.cfg "$tmp/grub.cfg" -extract /boot/grub/loopback.cfg "$tmp/loopback.cfg" -end
+chmod u+w "$tmp"/*.cfg
+bin/installer-grub "$tmp"/{grub,loopback}.cfg
+(cd "$tmp/base"; sha512sum -c airootfs.sha512)
+mkdir "$tmp/new"
+# Keep original ownership, modes and symlinks across extraction, edits and repack.
+fakeroot -- bash -euc '
+tmp=$1
+unsquashfs -processors 5 -no-progress -d "$tmp/root" "$tmp/base/airootfs.sfs"
+db="$tmp/root/opt/eigindos/repo/eigindos"
+install -m755 "$2" "$tmp/root/usr/local/bin/"
+install -m755 overlay/airootfs/usr/local/bin/eigindos-live-start "$tmp/root/usr/local/bin/"
+install -m755 installer/eigind-id.py "$tmp/root/usr/share/eigindos/installer/"
+rm -f "$db"/eigind-id-login-*.pkg.tar.zst
+install -m644 "$3" "$db/"
+(cd "$db"; rm -f eigindos.db eigindos.db.tar.gz; repo-add -q eigindos.db.tar.gz ./*.pkg.tar.zst; cp --remove-destination eigindos.db.tar.gz eigindos.db; rm -f eigindos.db.tar.gz eigindos.files*)
+mksquashfs "$tmp/root" "$tmp/new/airootfs.sfs" -noappend -processors 6 -no-progress -comp zstd -Xcompression-level 5 -b 1M
+' bash "$tmp" "$gui" "${pkgs[0]}"
+(cd "$tmp/new"; sha512sum airootfs.sfs >airootfs.sha512)
+# Preserve the UUID referenced by the EFI and BIOS kernel command lines.
+xorriso -indev "$src" -outdev "$tmp/next.iso" -overwrite on -map "$tmp/new" /arch/x86_64 \
+  -map "$tmp/grub.cfg" /boot/grub/grub.cfg -map "$tmp/loopback.cfg" /boot/grub/loopback.cfg \
+  -boot_image any replay -volume_date uuid "$iso_uuid" -commit -end
+xorriso -osirrox on -indev "$tmp/next.iso" -report_el_torito plain -extract /arch/x86_64 "$tmp/verify" \
+  -extract /boot/grub/grub.cfg "$tmp/verified.cfg" -end 2>&1 | tee "$tmp/report"
+for arch in BIOS UEFI; do grep -Eq "El Torito boot img .* $arch +y " "$tmp/report"; done
+cmp "$tmp/grub.cfg" "$tmp/verified.cfg"
+(cd "$tmp/verify"; sha512sum -c airootfs.sha512)
+for f in usr/local/bin/{eigindos-installer,eigindos-live-start} usr/share/eigindos/installer/eigind-id.py \
+    opt/eigindos/repo/eigindos/{eigindos.db,"$(basename "${pkgs[0]}")"}; do
+    unsquashfs -cat "$tmp/verify/airootfs.sfs" "$f" | cmp - "$tmp/root/$f"
+done
+mv "$tmp/next.iso" "$dest"
+sha256sum "$dest"

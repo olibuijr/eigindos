@@ -29,3 +29,27 @@ The dev VM booted that ISO and installed to its sole virtual disk. Live Eigind I
 With the QEMU network link down and no IP route, the user logged out and logged back into a new desktop session with the same password. Reconnecting restored online access. Sudo authentication succeeded, the pending handoff file was empty and the account record was root-only. A further online login restored Launcher sign-in. The VM was left online at the greeter.
 
 Ten installer tests and nine helper tests passed on the node. The password-change tests use simulated cloud responses. No live account password was changed and no device was revoked.
+
+## Screen unlock and the next installer image
+
+COSMIC runs its screen locker inside the user session. The locker calls PAM's
+`login` service without root privileges. For a linked account, the PAM module
+checks the local UID and connects to the root-owned `eigind-unlock.socket`.
+The helper derives the account from the kernel's peer credentials. It accepts
+only an authentication request for that UID and never stages a Launcher
+handoff. The normal local password check still runs. This path requires the
+`eigind-id-login` 0.1.0-2 package and its socket unit.
+
+The 13 December test image was remastered from build 3 on a build node.
+Both the default UEFI installer and **Safe graphics** booted in the VM. On
+the account page, Tab moved focus and F8 switched the wallpaper without
+losing text. The physical ThinkCentre delay remains unverified.
+
+A fresh install from virtual USB reached the greeter with the new socket
+active. Sign-in and an online screen unlock succeeded. With the VM network
+link down, the locker rejected an incorrect password and accepted the last
+verified password in the same session. After reconnection, Launcher showed
+the linked account. All four managed clients were present. Before installing
+the sync app, Writer opened both previous test documents from Eigind Drive
+with their original text. Writer offered a substitute for the missing Aptos
+font. These checks used the published apps. No live password was changed.

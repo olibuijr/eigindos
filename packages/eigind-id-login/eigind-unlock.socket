@@ -1,0 +1,11 @@
+[Unit]
+Description=Eigind ID screen unlock
+ConditionDirectoryNotEmpty=/var/lib/eigind-id
+
+[Socket]
+ListenStream=/run/eigind-unlock.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=16
+MaxConnectionsPerSource=2
+RemoveOnStop=yes

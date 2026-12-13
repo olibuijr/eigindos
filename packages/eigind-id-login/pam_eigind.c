@@ -5,6 +5,9 @@
 #include <limits.h>
 #include <security/pam_ext.h>
 #include <security/pam_modules.h>
+#include <pwd.h>
+#include <sys/un.h>
+#include <sys/time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +20,42 @@ static int send_secret(int fd, const char *value) {
     size_t n = strlen(value);
     return send(fd, value, n, MSG_NOSIGNAL) == (ssize_t)n &&
            send(fd, "\n", 1, MSG_NOSIGNAL) == 1 ? 0 : -1;
+}
+
+static int challenge(pam_handle_t *pamh, int fd) {
+    char buf[5];
+    if (recv(fd, buf, sizeof buf, MSG_WAITALL) != 5 || memcmp(buf, "code\n", 5)) return 0;
+    char *otp = NULL;
+    int ok = pam_prompt(pamh, PAM_PROMPT_ECHO_OFF, &otp, "Verification code: ") == PAM_SUCCESS
+        && send_secret(fd, otp) == 0;
+    if (otp) { explicit_bzero(otp, strlen(otp)); free(otp); }
+    return ok ? 1 : -1;
+}
+
+// COSMIC uses PAM service "login" inside the user's session. Only the
+// authenticated local socket peer can check its own account. PAM still runs
+// pam_unix afterwards. No caller-supplied account or action goes to the daemon.
+static int unlock(pam_handle_t *pamh, const char *user, const char *password) {
+    struct passwd record, *pw = NULL;
+    char scratch[16384];
+    if (getuid() != geteuid() || getpwnam_r(user, &record, scratch, sizeof scratch, &pw)
+        || !pw || pw->pw_uid != getuid()) return PAM_AUTH_ERR;
+    int fd = socket(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0);
+    if (fd < 0) return PAM_SYSTEM_ERR;
+    struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_path = "/run/eigind-unlock.sock"};
+    struct ucred peer;
+    socklen_t size = sizeof peer;
+    struct timeval wait = {.tv_sec = 45};
+    char reply[5];
+    int ok = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait) == 0
+        && connect(fd, (struct sockaddr *)&addr, sizeof addr) == 0
+        && getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0
+        && size == sizeof peer && peer.uid == 0 && send_secret(fd, password) == 0;
+    if (ok && recv(fd, reply, sizeof reply, MSG_WAITALL|MSG_PEEK) == 5
+        && !memcmp(reply, "code\n", 5)) ok = challenge(pamh, fd) == 1;
+    ok = ok && recv(fd, reply, sizeof reply, MSG_WAITALL) == 5 && !memcmp(reply, "done\n", 5);
+    close(fd);
+    return ok ? PAM_SUCCESS : PAM_AUTH_ERR;
 }
 
 static int verify(pam_handle_t *pamh, const char *user, const char *action,
@@ -35,13 +74,7 @@ static int verify(pam_handle_t *pamh, const char *user, const char *action,
     close(pair[1]);
     int ok = child > 0 && !send_secret(pair[0], password)
             && (!new_password || !send_secret(pair[0], new_password));
-    char buf[5];
-    if (ok && recv(pair[0], buf, sizeof buf, MSG_WAITALL) == 5 && !memcmp(buf, "code\n", 5)) {
-        char *otp = NULL;
-        ok = pam_prompt(pamh, PAM_PROMPT_ECHO_OFF, &otp, "Verification code: ") == PAM_SUCCESS
-            && !send_secret(pair[0], otp);
-        if (otp) { explicit_bzero(otp, strlen(otp)); free(otp); }
-    }
+    if (ok && challenge(pamh, pair[0]) < 0) ok = 0;
     close(pair[0]);
     if (child < 0) return PAM_SYSTEM_ERR;
     int status;
@@ -68,6 +101,8 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     if (pam_get_item(pamh, PAM_SERVICE, &service) != PAM_SUCCESS || !service ||
         !strcmp(service, "sshd")) return PAM_AUTH_ERR;
     if (pam_get_authtok(pamh, PAM_AUTHTOK, &password, NULL) != PAM_SUCCESS) return PAM_AUTH_ERR;
+    if (geteuid() != 0)
+        return !strcmp(service, "login") ? unlock(pamh, user, password) : PAM_AUTH_ERR;
     int desktop = !strcmp(service, "login") || !strcmp(service, "greetd");
     return verify(pamh, user, desktop ? "desktop" : "auth", password, NULL);
 }

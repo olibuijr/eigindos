@@ -35,6 +35,40 @@ class LinkedTest(unittest.TestCase):
         self.path = idp.binding('tester')
         idp.write(self.path, self.profile)
 
+    def unlock_peer(self, uid=1001, name='tester'):
+        peer = Mock()
+        peer.getsockopt.return_value = idp.struct.pack('iII', 1234, uid, 100)
+        with patch.object(idp.pwd, 'getpwuid', return_value=Mock(pw_name=name)), \
+                patch.object(idp.time, 'sleep'):
+            idp.unlock(peer)
+        return peer
+
+    def test_own_uid_unlock_has_no_session_handoff(self):
+        self.unlock_peer().sendall.assert_called_once_with(b'done\n')
+        self.login.close.assert_called_once_with('session')
+        self.assertFalse((idp.RUNTIME / '1001').exists())
+
+    def test_peer_must_own_binding(self):
+        for uid in (0, 999, 1002):
+            with self.assertRaises(idp.Denied):
+                self.unlock_peer(uid)
+        with self.assertRaises(idp.Denied):
+            self.unlock_peer(name='missing')
+        self.login.authenticate.assert_not_called()
+
+    def test_unlock_does_not_accept_stale_offline_password(self):
+        self.login.authenticate.side_effect = idp.Offline()
+        self.unlock_peer().sendall.assert_called_once_with(b'done\n')
+        idp.write(self.path, dict(self.profile, stale=True))
+        with self.assertRaises(idp.Denied):
+            self.unlock_peer()
+
+    def test_unlock_rejects_online_failure(self):
+        self.login.authenticate.side_effect = idp.Denied('Credentials or MFA rejected')
+        with self.assertRaises(idp.Denied):
+            self.unlock_peer()
+        self.assertTrue(json.loads(self.path.read_text())['stale'])
+
     def test_offline_no_expiry(self):
         self.login.authenticate.side_effect = idp.Offline()
         with patch.object(idp.time, 'time', return_value=9999999999):
