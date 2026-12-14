@@ -82,3 +82,7 @@ phase-network = No network connection. Connect a network cable, or continue with
 continue-offline = Continue without network
 needs-uefi = This computer started in legacy BIOS mode. EigindOS needs UEFI: turn on UEFI boot in the firmware settings and start from the USB stick again.
 username-reserved = This username is used by the system. Choose another one.
+time-zone = Time zone: { $zone }
+time-zone-label = Time zone
+tz-search = Search for a city or region
+password-short = Use at least { $min } characters.

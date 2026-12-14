@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# fetch-repo-extra: download Arch packages that a previous ISO's offline repository lacks, into repo-extra/, for
+# bin/remaster-installer to add. Unprivileged. Packages the ISO already has keep the ISO's version; new ones come
+# from today's mirror, except language packs, which must match the ISO's browser version (Arch archive).
+# Usage: bin/fetch-repo-extra previous.iso [PACKAGE...]   (default: what installer/repo-packages.txt added since)
+set -euo pipefail
+iso=$(realpath "$1"); shift
+cd "$(dirname "$0")/.."
+(( $# )) || set -- libnotify xorg-xrdb firefox-i18n-is thunderbird-i18n-is
+T=$(mktemp -d "$PWD/work-extra.XXXXXX"); trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
+xorriso -osirrox on -indev "$iso" -extract /arch/x86_64/airootfs.sfs "$T/a.sfs" >/dev/null 2>&1
+unsquashfs -l "$T/a.sfs" | sed -n 's|.*/opt/eigindos/repo/x86_64/\(.*\.pkg\.tar\.zst\)$|\1|p' | sort >"$T/have"
+unsquashfs -q -d "$T/x" "$T/a.sfs" opt/eigindos/repo/build-epoch >/dev/null 2>&1 || true
+epoch=$(cat "$T/x/opt/eigindos/repo/build-epoch" 2>/dev/null || date +%s)
+rm -f "$T/a.sfs"
+[[ -s $T/have ]] || { echo "no offline repository in $iso" >&2; exit 1; }
+name() { local f=${1%.pkg.tar.zst}; f=${f%-*}; f=${f%-*}; echo "${f%-*}"; }
+while read -r f; do echo "$(name "$f") $f"; done <"$T/have" >"$T/have.names"
+mkdir -p repo-extra; rm -f repo-extra/*
+ver() { local f; f=$(sed -n "s/^$1 //p" "$T/have.names" | head -n 1); f=${f%.pkg.tar.zst}; f=${f%-*}; echo "${f#"$1"-}"; }   # version-release the ISO carries
+src=https://geo.mirror.pkgbuild.com
+mkdir "$T/db"
+printf '[options]\nArchitecture = x86_64\nSigLevel = Never\n[core]\nServer = %s/$repo/os/$arch\n[extra]\nServer = %s/$repo/os/$arch\n' "$src" "$src" >"$T/pacman.conf"
+P=(fakeroot pacman --config "$T/pacman.conf" --disable-sandbox --dbpath "$T/db" --logfile /dev/null)
+"${P[@]}" -Sy >/dev/null 2>&1
+"${P[@]}" -Sp --print-format '%n %l' "$@" >"$T/closure"
+: >"$T/get"
+while read -r n url; do
+  grep -q "^$n " "$T/have.names" && continue   # the ISO has this package: keep its version
+  case $n in
+    jack2|gnu-free-fonts|dbus-daemon-units|dracut) continue ;;   # wrong providers: the ISO pins others (see bin/build-repo)
+    firefox-i18n-*|thunderbird-i18n-*)   # a language pack must be the browser's exact version: from the Arch archive
+      v=$(ver "${n%%-i18n-*}"); [[ -n $v ]] || { echo "the ISO has no ${n%%-i18n-*}" >&2; exit 1; }
+      url="https://archive.archlinux.org/packages/${n:0:1}/$n/$n-$v-${url##*-}" ;;
+  esac
+  echo "$url" >>"$T/get"
+done <"$T/closure"
+while read -r url; do
+  curl -fsSL --retry 3 -o "repo-extra/${url##*/}" "$url"; curl -fsSL --retry 3 -o "repo-extra/${url##*/}.sig" "$url.sig"
+  gpg --batch --homedir /etc/pacman.d/gnupg --verify "repo-extra/${url##*/}.sig" "repo-extra/${url##*/}" 2>&1 |
+    grep -F "@archlinux.org>" >/dev/null || { echo "invalid Arch signature: ${url##*/}" >&2; exit 1; }
+done <"$T/get"
+ls -1 repo-extra | grep -v '\.sig$'

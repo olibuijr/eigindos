@@ -91,6 +91,72 @@ fn find_installer_file(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Shortest password for a local account (it also unlocks sudo).
+const MIN_PASSWORD: usize = 6;
+
+/// Every time zone name the system knows (zones and their links, so Copenhagen is there too), plus UTC.
+fn load_zones() -> Vec<String> {
+    let zi = std::fs::read_to_string("/usr/share/zoneinfo/tzdata.zi").unwrap_or_default();
+    let mut z: Vec<String> = zi
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            match w.next() {
+                Some("Z") => w.next(),
+                Some("L") => w.nth(1),
+                _ => None,
+            }
+        })
+        .filter(|n| n.contains('/') && !n.starts_with("Etc/") && !n.starts_with("SystemV/") && !n.starts_with("US/"))
+        .map(str::to_string)
+        .collect();
+    z.push("UTC".into());
+    z.push("Atlantic/Reykjavik".into());
+    z.sort();
+    z.dedup();
+    z
+}
+
+/// Lowercase, accents and Icelandic letters folded to ASCII, spaces as in zone names: for searching.
+fn fold(s: &str) -> String {
+    let mut o = String::new();
+    for c in s.trim().to_lowercase().chars() {
+        match c {
+            'á' | 'à' | 'ä' | 'å' => o.push('a'),
+            'é' | 'è' | 'ë' => o.push('e'),
+            'í' | 'ì' | 'ï' => o.push('i'),
+            'ó' | 'ò' | 'ö' | 'ø' => o.push('o'),
+            'ú' | 'ù' | 'ü' => o.push('u'),
+            'ý' => o.push('y'),
+            'æ' => o.push_str("ae"),
+            'þ' => o.push_str("th"),
+            'ð' => o.push('d'),
+            ' ' => o.push('_'),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+/// Icelandic names of cities whose zone name is spelled differently (folded) -> the zone's city.
+const CITY_IS: &[(&str, &str)] = &[
+    ("kaupmannahofn", "copenhagen"), ("lundunir", "london"), ("stokkholmur", "stockholm"),
+    ("thorshofn", "faroe"), ("faereyjar", "faroe"), ("nyja_jorvik", "new_york"), ("moskva", "moscow"),
+    ("vin", "vienna"), ("prag", "prague"), ("varsja", "warsaw"), ("lissabon", "lisbon"), ("athena", "athens"),
+    ("brussel", "brussels"), ("dyflinni", "dublin"), ("nuuk", "nuuk"), ("graenland", "nuuk"), ("tokyo", "tokyo"),
+    ("peking", "shanghai"), ("kanarieyjar", "canary"), ("tenerife", "canary"), ("alicante", "madrid"),
+];
+
+/// Does the zone match what was typed (in English or Icelandic)?
+fn zone_matches(zone: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let z = zone.to_lowercase();
+    z.contains(needle)
+        || CITY_IS.iter().any(|(is, en)| needle.len() >= 3 && is.starts_with(needle) && z.contains(en))
+}
+
 /// EigindOS installs for UEFI only (eigindos-install refuses otherwise): say so on the first page.
 fn uefi() -> bool {
     std::path::Path::new("/sys/firmware/efi").is_dir()
@@ -337,6 +403,9 @@ pub enum Message {
     Reboot,
     Retry,
     SkipNetwork,
+    TzEdit,
+    TzQuery(String),
+    TzPick(String),
     ToggleDetails,
     ToggleBackdrop,
 }
@@ -348,6 +417,11 @@ pub struct App {
     layouts: Vec<Layout>,
     kb: usize,
     try_text: String,
+    /// Time zone chosen by hand; None follows the language and keyboard guess.
+    tz: Option<String>,
+    tz_edit: bool,
+    tz_query: String,
+    zones: Vec<String>,
     disks: Option<Result<Vec<Disk>, String>>,
     disk_sel: Option<usize>,
     scan_id: u64,
@@ -392,12 +466,18 @@ impl App {
         widget::Id::new(name)
     }
 
+    fn timezone(&self) -> String {
+        self.tz.clone().unwrap_or_else(|| {
+            logic::timezone_for(self.lang, &self.layouts[self.kb].xkb_layout).to_string()
+        })
+    }
+
     fn account_valid(&self) -> bool {
         logic::fullname_valid(&self.fullname)
             && logic::username_valid(&self.username)
             && !logic::username_reserved(&self.username)
             && !self.password.is_empty()
-            && (if self.cloud { self.fullname.contains('@') } else { self.password == self.confirm })
+            && (if self.cloud { self.fullname.contains('@') } else { self.password == self.confirm && self.password.chars().count() >= MIN_PASSWORD })
             && logic::hostname_valid(&self.hostname)
     }
 
@@ -487,7 +567,7 @@ impl App {
             version: 1,
             language: self.lang.to_string(),
             keyboard: self.layouts[self.kb].label.clone(),
-            timezone: logic::timezone_for(self.lang, &self.layouts[self.kb].xkb_layout).to_string(),
+            timezone: self.timezone(),
             fullname: self.profile.as_ref().and_then(|p| p["name"].as_str())
                 .filter(|name| logic::fullname_valid(name))
                 .unwrap_or(self.fullname.trim()).to_string(),
@@ -659,6 +739,10 @@ impl Application for App {
             layouts,
             kb,
             try_text: String::new(),
+            tz: None,
+            tz_edit: false,
+            tz_query: String::new(),
+            zones: load_zones(),
             disks: None,
             disk_sel: None,
             scan_id: 0,
@@ -765,6 +849,18 @@ impl Application for App {
                 }
             }
             Message::TryInput(s) => self.try_text = s,
+            Message::TzEdit => {
+                self.tz_edit = !self.tz_edit;
+                self.tz_query.clear();
+                if self.tz_edit {
+                    return widget::text_input::focus(Self::id("tzq"));
+                }
+            }
+            Message::TzQuery(s) => self.tz_query = s,
+            Message::TzPick(z) => {
+                self.tz = Some(z);
+                self.tz_edit = false;
+            }
             Message::Next => {
                 if self.can_next() {
                     return match self.page {
@@ -1303,7 +1399,36 @@ impl App {
             list = list.push(widget::mouse_area(card).on_press(Message::PickLayout(i)));
         }
 
-        let body = widget::column::with_capacity(8)
+        // the time zone follows the language and keyboard; "Change" swaps the keyboard list for a searchable zone list
+        let current = self.timezone();
+        let needle = fold(&self.tz_query);
+        let mut zones = widget::column::with_capacity(64).spacing(4).width(Length::Fill);
+        if self.tz_edit {
+            for z in self.zones.iter().filter(|z| zone_matches(z, &needle)).take(80) {
+                let sel = *z == current;
+                let card = widget::container(
+                    widget::text(z.replace('_', " ")).class(colored(if sel { BG } else { TEXT })).width(Length::Fill),
+                )
+                .padding([9, 12])
+                .width(Length::Fill)
+                .class(solid(if sel { ACCENT } else { CARD }, None, 8.0));
+                zones = zones.push(widget::mouse_area(card).on_press(Message::TzPick(z.clone())));
+            }
+        }
+        let probe: Element<'_, Message> = if self.tz_edit {
+            widget::text_input(fl!("tz-search"), &self.tz_query)
+                .id(Self::id("tzq"))
+                .on_input(Message::TzQuery)
+                .into()
+        } else {
+            widget::text_input(fl!("try-keyboard"), &self.try_text)
+                .id(Self::id("try"))
+                .on_input(Message::TryInput)
+                .on_submit(|_| Message::Enter)
+                .into()
+        };
+
+        let body = widget::column::with_capacity(10)
             .spacing(8)
             .push(self.title(fl!("welcome-title")))
             .push_maybe((!uefi()).then(|| self.banner(fl!("needs-uefi"))))
@@ -1311,13 +1436,22 @@ impl App {
             .push(self.label(fl!("language")))
             .push(langs)
             .push(widget::space::vertical().height(Length::Fixed(6.0)))
-            .push(self.label(fl!("keyboard")))
-            .push(widget::scrollable(list).height(Length::Fixed(236.0)))
+            .push(self.label(if self.tz_edit { fl!("time-zone-label") } else { fl!("keyboard") }))
+            .push(widget::scrollable(if self.tz_edit { zones } else { list }).height(Length::Fixed(206.0)))
+            .push(probe)
             .push(
-                widget::text_input(fl!("try-keyboard"), &self.try_text)
-                    .id(Self::id("try"))
-                    .on_input(Message::TryInput)
-                    .on_submit(|_| Message::Enter),
+                widget::row::with_capacity(2)
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .push(
+                        widget::text(fl!("time-zone", zone = self.timezone().replace('_', " ")))
+                            .size(14)
+                            .class(colored(SECOND)),
+                    )
+                    .push(
+                        widget::button::link(if self.tz_edit { fl!("done-editing") } else { fl!("change") })
+                            .on_press(Message::TzEdit),
+                    ),
             );
         let toggle = widget::button::link(if self.backdrop.is_some() {
             fl!("simple-graphics")
@@ -1515,6 +1649,11 @@ impl App {
         if logic::username_reserved(&self.username) {
             body = body.push(
                 widget::text::caption(fl!("username-reserved")).class(theme::Text::Color(rgb(RED))),
+            );
+        }
+        if !self.cloud && !self.password.is_empty() && self.password.chars().count() < MIN_PASSWORD {
+            body = body.push(
+                widget::text::caption(fl!("password-short", min = MIN_PASSWORD)).class(theme::Text::Color(rgb(RED))),
             );
         }
         if mismatch && !self.cloud {

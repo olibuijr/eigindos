@@ -19,7 +19,9 @@ nvidia-open nvidia-utils libva-nvidia-driver eigindos-t2
 # Fonts
 noto-fonts noto-fonts-emoji ttf-opensans
 # Services and integration
-power-profiles-daemon bluez bluez-utils accountsservice gnome-keyring udisks2 gvfs xdg-user-dirs xdg-utils plymouth
+power-profiles-daemon bluez bluez-utils accountsservice gnome-keyring udisks2 gvfs xdg-user-dirs xdg-utils plymouth libnotify xorg-xrdb
+# Icelandic language packs, installed when the system language is Icelandic
+firefox-i18n-is thunderbird-i18n-is
 # Apps
 firefox
 thunderbird

@@ -421,6 +421,17 @@ pci_has() {   # pci_has VENDOR [DEVICE] [CLASS-PREFIX] [MIN-DEVICE]: a PCI devic
   return 1
 }
 HW_SERVICES=()
+if [[ $language == is ]]; then   # Icelandic Firefox and Thunderbird, when the install medium carries them (or online)
+  for p in firefox-i18n-is thunderbird-i18n-is; do
+    if [[ ! -r $OFFLINE_REPO/core.db ]] || compgen -G "$OFFLINE_REPO/$p-*.pkg.tar.zst" >/dev/null; then EXTRA+=("$p"); fi
+  done
+fi
+for p in libnotify xorg-xrdb; do   # older install media do not carry these
+  if [[ -r $OFFLINE_REPO/core.db ]] && ! compgen -G "$OFFLINE_REPO/$p-*.pkg.tar.zst" >/dev/null; then
+    EXTRA=("${EXTRA[@]/#$p}"); mapfile -t EXTRA < <(printf '%s
+' "${EXTRA[@]}" | grep -v '^$')
+  fi
+done
 if pci_has 0x106b 0x1801; then   # Apple T2 bridge: linux-t2, T2 audio, fans, Touch Bar, Wi-Fi/Bluetooth firmware
   EXTRA+=(eigindos-t2); HW_SERVICES+=(t2fanrd.service tiny-dfr.service)
 fi
@@ -615,6 +626,22 @@ if XKB_OPTIONS:
     XORG_KEYBOARD += '    Option "XkbOptions" "%s"\n' % XKB_OPTIONS
 XORG_KEYBOARD += "EndSection\n"
 
+# pacman -Q warns about missing sync databases until the first refresh, and pacman -S finds nothing
+PACMAN_SYNC_UNIT = """[Unit]
+Description=EigindOS: fetch the package lists (first time online)
+ConditionPathExists=!/var/lib/pacman/sync/core.db
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pacman -Sy --noconfirm
+Restart=on-failure
+RestartSec=5min
+
+[Install]
+WantedBy=multi-user.target
+"""
 # Run inside the target after the bootloader is installed. Only our own files are branded; repos,
 # package names, kernel and bootloader file names stay Arch.
 AUTOLOGIN_CMDS = [
@@ -668,8 +695,11 @@ custom = [
     put_text("/etc/skel/.config/cosmic/com.system76.CosmicAppList/v1/favorites", "[\n    \"firefox\",\n    \"org.mozilla.Thunderbird\",\n    \"com.system76.CosmicFiles\",\n    \"com.system76.CosmicEdit\",\n    \"com.system76.CosmicTerm\",\n    \"eigind-launcher\",\n    \"com.system76.CosmicStore\",\n    \"com.system76.CosmicSettings\",\n]\n"),
     # COSMIC Store: register Flathub system-wide from the file Arch's flatpak ships (offline-safe: it carries the signing key)
     "flatpak remote-add --system --if-not-exists flathub /usr/share/flatpak/remotes.d/flathub.flatpakrepo",
-    # geoclue autostarts a demo agent that needs libnotify (not installed) and fails at every login: leave it out
-    "sed -i 's|^#NoExtract.*|NoExtract = etc/xdg/autostart/geoclue-demo-agent.desktop|' /etc/pacman.conf && rm -f /etc/xdg/autostart/geoclue-demo-agent.desktop",
+    # Icelandic names for menu entries that have none (the panel buttons and the shortcuts guide take theirs from here)
+    r"""install -d /usr/local/share/applications; for e in com.system76.CosmicAppLibrary:Forrit com.system76.CosmicWorkspaces:Vinnusvæði eigindos-shortcuts:Flýtilyklar; do f=/usr/share/applications/${e%%:*}.desktop; [ -f $f ] && ! grep -q '^Name\[is\]=' $f && sed "0,/^Name=/s//Name[is]=${e#*:}\n&/" $f > /usr/local/share/applications/${e%%:*}.desktop; done; true""",
+    # the installer removes the install medium's package lists (see above): fetch the real ones once the system is online
+    put_text("/etc/systemd/system/eigindos-pacman-sync.service", PACMAN_SYNC_UNIT),
+    "systemctl enable eigindos-pacman-sync.service",
     # developer tools that dependencies put in the app list: hide them (an entry in /usr/local/share wins)
     r"install -d /usr/local/share/applications; for f in qv4l2 qvidcap lstopo qt6ct nm-connection-editor; do [ -f /usr/share/applications/$f.desktop ] && sed '/^\[Desktop Entry\]/a NoDisplay=true' /usr/share/applications/$f.desktop > /usr/local/share/applications/$f.desktop; done; true",
     # the account's real name (may hold Icelandic letters: quoted for the shell)

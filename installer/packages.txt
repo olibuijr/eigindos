@@ -71,6 +71,9 @@ gvfs
 xdg-user-dirs
 xdg-utils
 plymouth
+# desktop notifications for helpers (geoclue agent) and X resources for XWayland apps
+libnotify
+xorg-xrdb
 # Apps
 firefox
 thunderbird

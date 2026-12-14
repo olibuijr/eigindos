@@ -82,3 +82,7 @@ phase-network = Engin nettenging. Tengdu netsnúru eða haltu áfram án nets.
 continue-offline = Halda áfram án nets
 needs-uefi = Tölvan ræsti í eldri BIOS-ham. EigindOS þarf UEFI: kveiktu á UEFI-ræsingu í stillingum tölvunnar og ræstu aftur af USB-lyklinum.
 username-reserved = Kerfið notar þetta notandanafn. Veldu annað.
+time-zone = Tímabelti: { $zone }
+time-zone-label = Tímabelti
+tz-search = Leitaðu að borg eða svæði
+password-short = Notaðu að minnsta kosti { $min } stafi.
