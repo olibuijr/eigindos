@@ -91,6 +91,11 @@ fn find_installer_file(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// EigindOS installs for UEFI only (eigindos-install refuses otherwise): say so on the first page.
+fn uefi() -> bool {
+    std::path::Path::new("/sys/firmware/efi").is_dir()
+}
+
 fn tool(name: &str) -> PathBuf {
     find_installer_file(name).unwrap_or_else(|| PathBuf::from(name))
 }
@@ -331,6 +336,7 @@ pub enum Message {
     Tick,
     Reboot,
     Retry,
+    SkipNetwork,
     ToggleDetails,
     ToggleBackdrop,
 }
@@ -389,6 +395,7 @@ impl App {
     fn account_valid(&self) -> bool {
         logic::fullname_valid(&self.fullname)
             && logic::username_valid(&self.username)
+            && !logic::username_reserved(&self.username)
             && !self.password.is_empty()
             && (if self.cloud { self.fullname.contains('@') } else { self.password == self.confirm })
             && logic::hostname_valid(&self.hostname)
@@ -396,7 +403,7 @@ impl App {
 
     fn can_next(&self) -> bool {
         match self.page {
-            Page::Welcome => true,
+            Page::Welcome => uefi(),
             Page::Disk => self.selected_disk().is_some(),
             Page::Account => self.account_valid() && !self.checking,
             Page::Erase => true,
@@ -515,6 +522,7 @@ impl App {
         let answers_path = format!("{RUN_DIR}/answers.json");
         let events_path = format!("{RUN_DIR}/events.jsonl");
         let _ = std::fs::remove_file(&answers_path);
+        let _ = std::fs::remove_file(format!("{RUN_DIR}/skip-network"));
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -917,6 +925,10 @@ impl Application for App {
                     .arg("reboot")
                     .spawn();
             }
+            Message::SkipNetwork => {
+                // eigindos-install (wait_network) stops waiting when this file exists
+                let _ = std::fs::write(format!("{RUN_DIR}/skip-network"), b"");
+            }
             Message::Retry => {
                 self.child = None;
                 self.show_details = false;
@@ -1128,6 +1140,12 @@ impl App {
             .push(self.secondary(format!("{}%", self.pm / 10), 13.0))
             .push(widget::space::vertical().height(Length::Fixed(12.0)))
             .push(self.secondary(fl!("keep-plugged"), 14.0))
+            .push_maybe((self.phase == "network").then(|| {
+                widget::container(
+                    widget::button::standard(fl!("continue-offline")).on_press(Message::SkipNetwork),
+                )
+                .padding([12, 0, 0, 0])
+            }))
             .into()
     }
 
@@ -1288,6 +1306,7 @@ impl App {
         let body = widget::column::with_capacity(8)
             .spacing(8)
             .push(self.title(fl!("welcome-title")))
+            .push_maybe((!uefi()).then(|| self.banner(fl!("needs-uefi"))))
             .push(widget::space::vertical().height(Length::Fixed(6.0)))
             .push(self.label(fl!("language")))
             .push(langs)
@@ -1491,6 +1510,11 @@ impl App {
         if !self.fullname.is_empty() && !logic::fullname_valid(&self.fullname) {
             body = body.push(
                 widget::text::caption(fl!("invalid-full-name")).class(theme::Text::Color(rgb(RED))),
+            );
+        }
+        if logic::username_reserved(&self.username) {
+            body = body.push(
+                widget::text::caption(fl!("username-reserved")).class(theme::Text::Color(rgb(RED))),
             );
         }
         if mismatch && !self.cloud {

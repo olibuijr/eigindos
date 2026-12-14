@@ -148,6 +148,16 @@ pub fn username_valid(u: &str) -> bool {
         && ch.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
+/// Names the system already uses (the same list as RESERVED in eigindos-install).
+pub fn username_reserved(u: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "root", "bin", "daemon", "mail", "ftp", "http", "nobody", "dbus", "tss", "uuidd", "alpm", "git", "avahi",
+        "cups", "lp", "polkitd", "rtkit", "qemu", "sddm", "greeter", "cosmic-greeter", "geoclue", "flatpak",
+        "colord", "polkit",
+    ];
+    NAMES.contains(&u) || u.starts_with("systemd-")
+}
+
 /// Keep only [a-z0-9-], lowercase, no leading/trailing hyphen, max 63.
 pub fn sanitize_hostname(s: &str) -> String {
     let mut out = String::new();

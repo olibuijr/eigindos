@@ -68,4 +68,14 @@ if [[ $MODE == install || $MODE == iso || $MODE == usb ]]; then
     "$REPO/bin/vm-viewer" >/dev/null 2>&1 ) &
   exec "$0"
 fi
+# Keep the installed guest awake: COSMIC suspends after 30 min idle, disable_s3 only removes S3 so the guest
+# uses s2idle instead, and the display does not come back from that either. Nudge the pointer by one pixel every
+# 10 minutes (left, then right) so the guest never counts as idle. VMAWAKE=0 turns it off, to test idle and suspend.
+if [[ ${VMAWAKE:-1} == 1 ]]; then
+  ( d=1; while sleep 600; do
+      printf '{"execute":"qmp_capabilities"}\n{"execute":"input-send-event","arguments":{"events":[{"type":"rel","data":{"axis":"x","value":%d}}]}}\n' "$d" |
+        timeout 3 socat - UNIX-CONNECT:"$D/qmp.sock" >/dev/null 2>&1
+      d=$(( -d ))
+    done ) &
+fi
 exec "${qemu[@]}"

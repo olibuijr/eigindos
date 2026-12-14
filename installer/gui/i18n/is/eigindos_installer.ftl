@@ -55,7 +55,6 @@ phase-apps = Afrita forrit ({ $done } af { $total })
 phase-apps-plain = Afrita forrit…
 phase-setup = Geng frá stillingum…
 phase-finish = Ljúka uppsetningu…
-phase-network = Engin nettenging. Tengdu netsnúru og uppsetningin heldur sjálfkrafa áfram.
 
 # Done
 done-title = EigindOS er tilbúið
@@ -79,3 +78,7 @@ cloud-check = Staðfesti Eigind ID…
 cloud-hint = Skráðu þig inn núna. Sama lykilorð virkar án nettengingar og í Eigind forritum.
 cloud-offline = Tengstu netinu eða slökktu á Eigind ID til að stofna staðbundinn aðgang.
 cloud-error = Innskráning mistókst. Athugaðu netfang, lykilorð og staðfestingarkóða.
+phase-network = Engin nettenging. Tengdu netsnúru eða haltu áfram án nets.
+continue-offline = Halda áfram án nets
+needs-uefi = Tölvan ræsti í eldri BIOS-ham. EigindOS þarf UEFI: kveiktu á UEFI-ræsingu í stillingum tölvunnar og ræstu aftur af USB-lyklinum.
+username-reserved = Kerfið notar þetta notandanafn. Veldu annað.

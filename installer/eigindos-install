@@ -116,7 +116,7 @@ DISKS_BIN="$SHARE/eigindos-disks"
 [[ -f $DISKS_BIN ]] || DISKS_BIN="$(dirname "${BASH_SOURCE[0]}")/eigindos-disks"
 [[ -f $DISKS_BIN ]] || die "eigindos-disks not found"
 language=en   # en or is: the system language (the form has no screen for it; the graphical installer sends it)
-RESERVED='^(root|bin|daemon|mail|ftp|http|nobody|dbus|systemd-.*|tss|uuidd|alpm|git|avahi|cups|lp|polkitd|rtkit|qemu|sddm|greeter)$'
+RESERVED='^(root|bin|daemon|mail|ftp|http|nobody|dbus|systemd-.*|tss|uuidd|alpm|git|avahi|cups|lp|polkitd|rtkit|qemu|sddm|greeter|cosmic-greeter|geoclue|flatpak|colord|polkit)$'
 HOSTNAME_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'   # RFC 1123 label: 1-63 chars, no leading or trailing hyphen
 
 select_layout() { # select_layout LABEL: sets keyboard_label, keyboard (console keymap), xkb_layout, xkb_variant, xkb_options
@@ -347,15 +347,19 @@ else
 fi
 
 has_network() { ip -4 route show default 2>/dev/null | grep -q . || ip -6 route show default 2>/dev/null | grep -q .; }
-wait_network() { # no network (cable not connected): say so and go on by itself once there is one
+wait_network() { # no network: say so, then go on when one appears or when the user chooses to continue without it
+  # Everything needed is on the install medium, so the network is optional (it sets the clock and allows Eigind ID).
+  # The graphical installer shows a "Continue without network" button that creates the skip file. The text installer
+  # has no such screen, so it does not wait.
+  [[ -n $EVENTS ]] || return 0
   has_network && return 0
-  echo "No network connection: waiting for one" >>"$LOG"
-  [[ -z $EVENTS ]] || printf '{"type":"progress","pm":0,"label":"No network connection. Connect a network cable and the installation continues by itself.","phase":"network"}
-' >>"$EVENTS"
-  until has_network; do sleep 2; done
-  echo "Network connected" >>"$LOG"
-  [[ -z $EVENTS ]] || printf '{"type":"progress","pm":0,"label":"Preparing the installation","phase":"prepare"}
-' >>"$EVENTS"
+  local skip="${EVENTS%/*}/skip-network"
+  rm -f "$skip"
+  echo "No network connection: waiting for one, or for the user to continue without it" >>"$LOG"
+  printf '{"type":"progress","pm":0,"label":"No network connection. Connect a network cable, or continue without one.","phase":"network"}\n' >>"$EVENTS"
+  until has_network || [[ -e $skip ]]; do sleep 1; done
+  if has_network; then echo "Network connected" >>"$LOG"; else echo "Continuing without a network" >>"$LOG"; fi
+  printf '{"type":"progress","pm":0,"label":"Preparing the installation","phase":"prepare"}\n' >>"$EVENTS"
 }
 
 wait_keyring() { # the live keyring must exist before pacman runs, or pacman fails with "keyring is not writable"
@@ -664,6 +668,10 @@ custom = [
     put_text("/etc/skel/.config/cosmic/com.system76.CosmicAppList/v1/favorites", "[\n    \"firefox\",\n    \"org.mozilla.Thunderbird\",\n    \"com.system76.CosmicFiles\",\n    \"com.system76.CosmicEdit\",\n    \"com.system76.CosmicTerm\",\n    \"eigind-launcher\",\n    \"com.system76.CosmicStore\",\n    \"com.system76.CosmicSettings\",\n]\n"),
     # COSMIC Store: register Flathub system-wide from the file Arch's flatpak ships (offline-safe: it carries the signing key)
     "flatpak remote-add --system --if-not-exists flathub /usr/share/flatpak/remotes.d/flathub.flatpakrepo",
+    # geoclue autostarts a demo agent that needs libnotify (not installed) and fails at every login: leave it out
+    "sed -i 's|^#NoExtract.*|NoExtract = etc/xdg/autostart/geoclue-demo-agent.desktop|' /etc/pacman.conf && rm -f /etc/xdg/autostart/geoclue-demo-agent.desktop",
+    # developer tools that dependencies put in the app list: hide them (an entry in /usr/local/share wins)
+    r"install -d /usr/local/share/applications; for f in qv4l2 qvidcap lstopo qt6ct nm-connection-editor; do [ -f /usr/share/applications/$f.desktop ] && sed '/^\[Desktop Entry\]/a NoDisplay=true' /usr/share/applications/$f.desktop > /usr/local/share/applications/$f.desktop; done; true",
     # the account's real name (may hold Icelandic letters: quoted for the shell)
     "usermod -c %s %s" % (shlex.quote(E["EIG_FULLNAME"]), shlex.quote(E["EIG_USER"])),
     "cp -rT /etc/skel/.config /home/%s/.config && chown -R %s: /home/%s/.config" % ((os.environ["EIG_USER"],) * 3),
@@ -698,7 +706,7 @@ config = {
     "ntp": True,
     "pacman_config": {"color": True, "parallel_downloads": 8},
     "packages": [p for p in E["EIG_PKGS"].split("\n") if p],
-    "services": ["fstrim.timer", "cosmic-greeter.service", "bluetooth.service", "sshd.service"] + E.get("EIG_SERVICES", "").split(),
+    "services": ["fstrim.timer", "cosmic-greeter.service", "bluetooth.service"] + E.get("EIG_SERVICES", "").split(),
     "swap": {"enabled": True, "algorithm": "zstd"},
     "timezone": E["EIG_TZ"],
     "custom_commands": custom,
@@ -738,13 +746,15 @@ if mountpoint -q /mnt; then
     # password or session token into answers, custom commands or the install log.
     python3 -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["eigind_id"],sys.stdout)' "$ANSWERS" |
       arch-chroot /mnt /usr/bin/python -I /usr/lib/eigind-id/eigind-id.py enroll "$USERNAME" ||
-      die "Failed to bind the local account to Eigind ID"
+      { TERMINAL=1; echo "eigindos-install: Failed to bind the local account to Eigind ID" >&2
+        ev_failed 1 true <<<"Failed to bind the local account to Eigind ID"; exit 1; }
   fi
   # big branding files go straight onto the target (too large for archinstall custom_commands, which are logged)
   install -Dm644 "$BRAND/wallpapers/eigindos-dettifoss.png" /mnt/usr/share/backgrounds/eigindos/dettifoss.png
   install -Dm644 "$BRAND/wallpapers/CREDITS.md" /mnt/usr/share/backgrounds/eigindos/CREDITS.md
   mkdir -p /mnt/var/log && cp "$LOG" /mnt/var/log/eigindos-install.log
   cp /var/log/archinstall/install.log /mnt/var/log/eigindos-archinstall.log 2>/dev/null || true
+  chmod 600 /mnt/var/log/eigindos-install.log /mnt/var/log/eigindos-archinstall.log 2>/dev/null || true   # they name the user and list the setup
   sync; umount -R /mnt
 fi
 

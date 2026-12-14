@@ -2,6 +2,7 @@
 Type=Application
 Name=Eigind Launcher
 Comment=Browse, install and open the Eigind apps
+Comment[is]=Skoða, setja upp og opna Eigind forritin
 Exec=/usr/bin/eigind-launcher
 Icon=eigind-launcher
 Terminal=false

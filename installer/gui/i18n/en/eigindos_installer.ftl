@@ -55,7 +55,6 @@ phase-apps = Copying apps ({ $done } of { $total })
 phase-apps-plain = Copying apps…
 phase-setup = Setting things up…
 phase-finish = Finishing up…
-phase-network = No network connection. Connect a network cable and the installation continues by itself.
 
 # Done
 done-title = EigindOS is ready
@@ -79,3 +78,7 @@ cloud-check = Verifying your Eigind ID…
 cloud-hint = Sign in online now. Use the same password offline and in Eigind apps.
 cloud-offline = Connect to the internet or turn off Eigind ID to create a local account.
 cloud-error = Could not sign in. Check your account, password and verification code.
+phase-network = No network connection. Connect a network cable, or continue without one.
+continue-offline = Continue without network
+needs-uefi = This computer started in legacy BIOS mode. EigindOS needs UEFI: turn on UEFI boot in the firmware settings and start from the USB stick again.
+username-reserved = This username is used by the system. Choose another one.
