@@ -1437,7 +1437,7 @@ impl App {
             .push(langs)
             .push(widget::space::vertical().height(Length::Fixed(6.0)))
             .push(self.label(if self.tz_edit { fl!("time-zone-label") } else { fl!("keyboard") }))
-            .push(widget::scrollable(if self.tz_edit { zones } else { list }).height(Length::Fixed(206.0)))
+            .push(widget::scrollable(if self.tz_edit { zones } else { list }).height(Length::Fixed(if uefi() { 206.0 } else { 110.0 })))
             .push(probe)
             .push(
                 widget::row::with_capacity(2)

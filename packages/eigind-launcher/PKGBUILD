@@ -1,14 +1,16 @@
 # Maintainer: EigindOS
 pkgname=eigind-launcher
-pkgver=0.2.13
-pkgrel=2
+pkgver=0.2.14
+pkgrel=1
 pkgdesc="Browse, install and open Eigind apps"
 arch=(x86_64)
 url="https://apps.olibuijr.com"
 depends=(glibc libsecret libxkbcommon wayland vulkan-icd-loader)
 options=(!strip !debug)
-source=("$url/download/$pkgname-$pkgver-linux-x86_64.tar.gz")
-sha256sums=('d43ac1f22b0e7f540d49247a6cdd0e1042a9fe495d92e18411575cb0fa662052')
+# 0.2.14 (Icelandic interface, eigind-launcher branch i18n-is) is not published yet: put the tarball built on a
+# node next to this file. Switch back to "$url/download/..." once it is released.
+source=("$pkgname-$pkgver-linux-x86_64.tar.gz")
+sha256sums=('9ba480345beae1d4b03b0160b41c903b1613ffb849c9156e56625b793ef750e2')
 
 package() {
   install -Dm755 "$srcdir/$pkgname/$pkgname" "$pkgdir/usr/lib/$pkgname/$pkgname"
