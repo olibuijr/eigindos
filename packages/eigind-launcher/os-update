@@ -1,0 +1,20 @@
+#!/bin/sh
+# Runs as root through pkexec for Eigind Launcher's "EigindOS updates" page.
+#   os-update 1|0 [PACKAGE-FILE...]
+# 1 upgrades from the Arch repositories first (the keyring before anything else, so packages
+# signed with a new key verify); the files are EigindOS's own packages, which the Launcher has
+# already checked against the feed's size and SHA-256. Signals are ignored so that closing the
+# Launcher cannot stop pacman half-way. Keep in step with SCRIPT in eigind-launcher's src/osupdate.rs.
+exec 2>&1
+trap '' PIPE HUP INT TERM
+export LC_ALL=C
+set -e
+arch=$1
+shift
+if [ "$arch" = 1 ]; then
+  pacman -Sy --noconfirm --noprogressbar --needed archlinux-keyring
+  pacman -Su --noconfirm --noprogressbar
+fi
+if [ $# -gt 0 ]; then
+  pacman -U --noconfirm --noprogressbar "$@"
+fi

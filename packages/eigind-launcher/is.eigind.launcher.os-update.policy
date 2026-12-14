@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Eigind</vendor>
+  <vendor_url>https://apps.olibuijr.com</vendor_url>
+  <action id="is.eigind.launcher.os-update">
+    <description>Install EigindOS updates</description>
+    <description xml:lang="is">Setja upp EigindOS-uppfærslur</description>
+    <message>Enter your password to install EigindOS updates</message>
+    <message xml:lang="is">Sláðu inn lykilorðið þitt til að setja upp EigindOS-uppfærslur</message>
+    <icon_name>eigind-launcher</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/eigind-launcher/os-update</annotate>
+  </action>
+</policyconfig>

@@ -1,20 +1,23 @@
 # Maintainer: EigindOS
 pkgname=eigind-launcher
-pkgver=0.2.14
+pkgver=0.2.15
 pkgrel=1
-pkgdesc="Browse, install and open Eigind apps"
+pkgdesc="Browse, install and open Eigind apps, and keep EigindOS up to date"
 arch=(x86_64)
 url="https://apps.olibuijr.com"
-depends=(glibc libsecret libxkbcommon wayland vulkan-icd-loader)
+depends=(glibc libsecret libxkbcommon wayland vulkan-icd-loader polkit pacman)
 options=(!strip !debug)
-# 0.2.14 (Icelandic interface, eigind-launcher branch i18n-is) is not published yet: put the tarball built on a
-# node next to this file. Switch back to "$url/download/..." once it is released.
+# The tarball is the Linux archive the feed publishes ($url/download/$pkgname-$pkgver-linux-x86_64.tar.gz):
+# put it next to this file, so the build needs no network.
 source=("$pkgname-$pkgver-linux-x86_64.tar.gz")
-sha256sums=('9ba480345beae1d4b03b0160b41c903b1613ffb849c9156e56625b793ef750e2')
+sha256sums=('62bb2e95be4416a1ecb133bbd051c89844ea87dfdd5403041eb2ce8aae5295d7')
 
 package() {
   install -Dm755 "$srcdir/$pkgname/$pkgname" "$pkgdir/usr/lib/$pkgname/$pkgname"
   install -Dm644 "$srcdir/$pkgname/$pkgname.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/$pkgname.png"
   install -Dm755 "$startdir/launch" "$pkgdir/usr/bin/$pkgname"
   install -Dm644 "$startdir/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+  # "EigindOS updates" in the Launcher: the root helper pkexec runs, and its password prompt.
+  install -Dm755 "$startdir/os-update" "$pkgdir/usr/lib/$pkgname/os-update"
+  install -Dm644 "$startdir/is.eigind.launcher.os-update.policy" "$pkgdir/usr/share/polkit-1/actions/is.eigind.launcher.os-update.policy"
 }
