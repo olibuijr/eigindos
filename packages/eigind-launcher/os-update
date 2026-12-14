@@ -1,20 +1,53 @@
 #!/bin/sh
-# Runs as root through pkexec for Eigind Launcher's "EigindOS updates" page.
-#   os-update 1|0 [PACKAGE-FILE...]
-# 1 upgrades from the Arch repositories first (the keyring before anything else, so packages
-# signed with a new key verify); the files are EigindOS's own packages, which the Launcher has
-# already checked against the feed's size and SHA-256. Signals are ignored so that closing the
-# Launcher cannot stop pacman half-way. Keep in step with SCRIPT in eigind-launcher's src/osupdate.rs.
+# os-update protocol 2
+# Runs as root through pkexec for Eigind Launcher's "EigindOS updates" page. It takes no input
+# from the caller: it upgrades from the Arch repositories (the keyring first, so packages signed
+# with a new key verify), then reads the list of EigindOS's own packages from the Eigind feed
+# over HTTPS, downloads the ones that are newer than what is installed, checks each against the
+# list's SHA-256 and installs them. Because nothing the caller can write reaches pacman, the
+# polkit action lets an active local session run it without a password.
+# Signals are ignored so that closing the Launcher cannot stop pacman half-way.
+# /etc/eigind-launcher/feed (root-owned, optional) names another feed, for testing.
 exec 2>&1
 trap '' PIPE HUP INT TERM
 export LC_ALL=C
-set -e
-arch=$1
-shift
-if [ "$arch" = 1 ]; then
-  pacman -Sy --noconfirm --noprogressbar --needed archlinux-keyring
-  pacman -Su --noconfirm --noprogressbar
+set -eu
+feed=https://apps.olibuijr.com
+if [ -r /etc/eigind-launcher/feed ]; then
+  other=$(head -n 1 /etc/eigind-launcher/feed)
+  [ -z "$other" ] || feed=${other%/}
 fi
+
+pacman -Sy --noconfirm --noprogressbar --needed archlinux-keyring
+pacman -Su --noconfirm --noprogressbar
+
+dir=$(mktemp -d /var/cache/eigind-os-update.XXXXXX)
+trap 'rm -rf "$dir"' EXIT
+if ! curl -fsS --max-time 60 -o "$dir/packages.txt" "$feed/download/eigindos/packages.txt"; then
+  echo "error: the Eigind feed did not answer, so EigindOS's own packages were not checked"
+  exit 1
+fi
+set --
+while read -r name version sha size file flag; do
+  case $name in '' | \#*) continue ;; esac
+  case "$name$version$sha$file" in
+    *[!A-Za-z0-9@._+:-]*) echo "error: the EigindOS package list has an entry that is not plain: $name"; exit 1 ;;
+  esac
+  case $file in -* | .*) echo "error: the EigindOS package list names a bad file: $file"; exit 1 ;; esac
+  have=$(pacman -Q -- "$name" 2>/dev/null | cut -d' ' -f2) || have=
+  if [ -n "$have" ]; then
+    [ "$(vercmp "$version" "$have")" -gt 0 ] || continue
+  else
+    [ "${flag:-}" = install ] || continue
+  fi
+  echo " $file downloading..."
+  curl -fsS --max-time 1800 -o "$dir/$file" "$feed/download/eigindos/$file"
+  if ! echo "$sha  $dir/$file" | sha256sum -c --status; then
+    echo "error: $file does not match the EigindOS package list (SHA-256)"
+    exit 1
+  fi
+  set -- "$@" "$dir/$file"
+done <"$dir/packages.txt"
 if [ $# -gt 0 ]; then
   pacman -U --noconfirm --noprogressbar "$@"
 fi
