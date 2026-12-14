@@ -22,6 +22,11 @@ launcher=packages/eigind-launcher/eigind-launcher-$launcher_ver-$launcher_rel-x8
 # The patched greeter pinned in packages/cosmic-greeter/PKGBUILD (makepkg first), replacing the one in the image.
 greeter=packages/cosmic-greeter/cosmic-greeter-eigindos-$(sed -n 's/^epoch=//p' packages/cosmic-greeter/PKGBUILD):$(sed -n 's/^pkgver=//p' packages/cosmic-greeter/PKGBUILD)-$(sed -n 's/^pkgrel=//p' packages/cosmic-greeter/PKGBUILD)-x86_64.pkg.tar.zst
 [[ -f $greeter ]] || { echo "missing $greeter: run makepkg in packages/cosmic-greeter" >&2; exit 1; }
+# The patched OSD (its polkit agent registers with the session language) and the shortcuts guide, likewise.
+osd=packages/cosmic-osd/cosmic-osd-eigindos-$(sed -n 's/^epoch=//p' packages/cosmic-osd/PKGBUILD):$(sed -n 's/^pkgver=//p' packages/cosmic-osd/PKGBUILD)-$(sed -n 's/^pkgrel=//p' packages/cosmic-osd/PKGBUILD)-x86_64.pkg.tar.zst
+[[ -f $osd ]] || { echo "missing $osd: run makepkg in packages/cosmic-osd" >&2; exit 1; }
+shortcuts=packages/eigindos-shortcuts/eigindos-shortcuts-$(sed -n 's/^pkgver=//p' packages/eigindos-shortcuts/PKGBUILD)-$(sed -n 's/^pkgrel=//p' packages/eigindos-shortcuts/PKGBUILD)-x86_64.pkg.tar.zst
+[[ -f $shortcuts ]] || { echo "missing $shortcuts: run makepkg in packages/eigindos-shortcuts" >&2; exit 1; }
 dropin=overlay/airootfs/etc/systemd/system/pacman-init.service.d/eigindos.conf
 tmp=$(mktemp -d "$PWD/work-iso.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
@@ -42,8 +47,9 @@ install -m644 installer/packages.txt installer/repo-packages.txt "$tmp/root/usr/
 install -Dm644 "$5" "$tmp/root/etc/systemd/system/pacman-init.service.d/eigindos.conf"
 # Offline machines never reach time-sync.target with systemd-time-wait-sync enabled, and pacman-init waits for it.
 rm -f "$tmp/root/etc/systemd/system/sysinit.target.wants/systemd-time-wait-sync.service"
-rm -f "$db"/eigind-id-login-*.pkg.tar.zst "$db"/eigind-launcher-*.pkg.tar.zst "$db"/cosmic-greeter-eigindos-[0-9]*.pkg.tar.zst
-install -m644 "$3" "$4" "$6" "$db/"
+rm -f "$db"/eigind-id-login-*.pkg.tar.zst "$db"/eigind-launcher-*.pkg.tar.zst "$db"/cosmic-greeter-eigindos-[0-9]*.pkg.tar.zst \
+  "$db"/cosmic-osd-eigindos-[0-9]*.pkg.tar.zst "$db"/eigindos-shortcuts-[0-9]*.pkg.tar.zst
+install -m644 "$3" "$4" "$6" "$7" "$8" "$db/"
 # Extra Arch packages for the offline repository (repo-extra/, filled by bin/fetch-repo-extra): add and index again
 if compgen -G "repo-extra/*.pkg.tar.zst" >/dev/null; then
   x="$tmp/root/opt/eigindos/repo/x86_64"
@@ -52,7 +58,7 @@ if compgen -G "repo-extra/*.pkg.tar.zst" >/dev/null; then
 fi
 (cd "$db"; rm -f eigindos.db eigindos.db.tar.gz; repo-add -q eigindos.db.tar.gz ./*.pkg.tar.zst; cp --remove-destination eigindos.db.tar.gz eigindos.db; rm -f eigindos.db.tar.gz eigindos.files*)
 mksquashfs "$tmp/root" "$tmp/new/airootfs.sfs" -noappend -processors 6 -no-progress -comp zstd -Xcompression-level 5 -b 1M
-' bash "$tmp" "$gui" "${pkgs[0]}" "$launcher" "$dropin" "$greeter"
+' bash "$tmp" "$gui" "${pkgs[0]}" "$launcher" "$dropin" "$greeter" "$osd" "$shortcuts"
 (cd "$tmp/new"; sha512sum airootfs.sfs >airootfs.sha512)
 # Preserve the UUID referenced by the EFI and BIOS kernel command lines.
 xorriso -indev "$src" -outdev "$tmp/next.iso" -overwrite on -map "$tmp/new" /arch/x86_64 \
@@ -65,7 +71,7 @@ cmp "$tmp/grub.cfg" "$tmp/verified.cfg"
 (cd "$tmp/verify"; sha512sum -c airootfs.sha512)
 for f in usr/local/bin/{eigindos-installer,eigindos-live-start} usr/share/eigindos/installer/{eigind-id.py,eigindos-install,packages.txt} \
     etc/systemd/system/pacman-init.service.d/eigindos.conf \
-    opt/eigindos/repo/eigindos/{eigindos.db,"$(basename "${pkgs[0]}")","$(basename "$launcher")","$(basename "$greeter")"}; do
+    opt/eigindos/repo/eigindos/{eigindos.db,"$(basename "${pkgs[0]}")","$(basename "$launcher")","$(basename "$greeter")","$(basename "$osd")","$(basename "$shortcuts")"}; do
     unsquashfs -cat "$tmp/verify/airootfs.sfs" "$f" | cmp - "$tmp/root/$f"
 done
 ! unsquashfs -l "$tmp/verify/airootfs.sfs" | grep -q "sysinit.target.wants/systemd-time-wait-sync"

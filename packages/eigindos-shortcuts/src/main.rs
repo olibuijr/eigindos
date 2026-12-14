@@ -77,10 +77,10 @@ const ESSENTIALS: Card = Card {
 const APPS: Card = Card {
     title: ("Apps", "Forrit"),
     rows: &[
-        (&["Super", "T"], "Terminal", "Útstöð"),
+        (&["Super", "T"], "Terminal", "Skjáhermir"),
         (&["Super", "B"], "Web browser", "Vafri"),
         (&["Super", "F"], "Files (home folder)", "Skrár (heimamappa)"),
-        (&["Print"], "Screenshot", "Skjámynd"),
+        (&["Print"], "Screenshot", "Skjáskot"),
     ],
 };
 
@@ -111,8 +111,8 @@ const MORE: Card = Card {
     title: ("Keyboard and more", "Lyklaborð og fleira"),
     rows: &[
         (&["Super", "Space"], "Switch keyboard layout", "Skipta um lyklaborð"),
-        (&["Super", "="], "Zoom in", "Stækka"),
-        (&["Super", "-"], "Zoom out", "Minnka"),
+        (&["Super", "="], "Zoom in", "Þysja að"),
+        (&["Super", "-"], "Zoom out", "Þysja frá"),
         (&["Super", "Alt", "S"], "Screen reader", "Skjálesari"),
     ],
 };

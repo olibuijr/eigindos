@@ -2,7 +2,7 @@
 # Built on titan with: PATH=/usr/bin:$HOME/.cargo/bin makepkg -f --nodeps
 pkgname=eigindos-shortcuts
 pkgver=0.1.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Keyboard shortcuts guide for EigindOS, shown on first login"
 arch=(x86_64)
 license=(MIT)

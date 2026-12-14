@@ -736,7 +736,7 @@ config = {
     "ntp": True,
     "pacman_config": {"color": True, "parallel_downloads": 8},
     "packages": [p for p in E["EIG_PKGS"].split("\n") if p],
-    "services": ["fstrim.timer", "cosmic-greeter.service", "bluetooth.service"] + E.get("EIG_SERVICES", "").split(),
+    "services": ["fstrim.timer", "cosmic-greeter.service", "bluetooth.service", "sshd.service"] + E.get("EIG_SERVICES", "").split(),
     "swap": {"enabled": True, "algorithm": "zstd"},
     "timezone": E["EIG_TZ"],
     "custom_commands": custom,

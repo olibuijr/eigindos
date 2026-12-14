@@ -1,6 +1,6 @@
 # Maintainer: EigindOS
 pkgname=eigind-launcher
-pkgver=0.2.17
+pkgver=0.2.18
 pkgrel=1
 pkgdesc="Browse, install and open Eigind apps, and keep EigindOS up to date"
 arch=(x86_64)
@@ -10,7 +10,7 @@ options=(!strip !debug)
 # The tarball is the Linux archive the feed publishes ($url/download/$pkgname-$pkgver-linux-x86_64.tar.gz):
 # put it next to this file, so the build needs no network.
 source=("$pkgname-$pkgver-linux-x86_64.tar.gz")
-sha256sums=('41a856174c75df47d4bf8fc2bc0ed7bd2d0e552f19e47eb17787ab6f11b9e423')
+sha256sums=('8660fa8dd54b2b27a3f69754f793387545d00ed6da4d0ec2ce27214da64a6ef7')
 
 package() {
   install -Dm755 "$srcdir/$pkgname/$pkgname" "$pkgdir/usr/lib/$pkgname/$pkgname"
