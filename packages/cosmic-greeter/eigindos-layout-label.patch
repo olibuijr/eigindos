@@ -21,3 +21,23 @@
                          .center(),
                      )
                      .padding(12.0)
+diff -ruN a/src/locker.rs b/src/locker.rs
+--- a/src/locker.rs	2026-12-14 04:12:37.362015066 +0000
++++ b/src/locker.rs	2026-12-14 04:12:37.370825458 +0000
+@@ -431,11 +431,14 @@
+                             self.common
+                                 .active_layouts
+                                 .get(self.common.current_keyboard_layout)
+-                                .map(|x| x.name())
++                                // EigindOS: same bold capitals as on the login screen
++                                .map(|x| x.name().to_uppercase())
+                                 .unwrap_or_default(),
+                         )
++                        .size(17)
++                        .font(cosmic::font::bold())
+                         .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
+-                        .height(16)
++                        .height(17)
+                         .center(),
+                     )
+                     .padding(12.0)

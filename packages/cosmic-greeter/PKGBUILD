@@ -6,7 +6,7 @@
 pkgname=cosmic-greeter-eigindos
 _pkgname=cosmic-greeter
 pkgver=1.12.0
-pkgrel=2
+pkgrel=3
 epoch=1
 pkgdesc='COSMIC greeter for greetd'
 arch=(x86_64)
@@ -39,11 +39,13 @@ source=(
   cosmic-greeter-display-manager.patch
   cosmic-greeter-lto.patch
   eigindos-layout-label.patch
+  eigindos-password-prompt.patch
   eigindos-background.png
 )
 b2sums=('5fb5ff96a0d31d9dd247c660b441bea9356e07e12c0ea214d43fd95343e18fa204d307fbf5982c4027b7b9491eecc08218c01404f08e9a48eff23520a9c235ee'
         '8b5c32a991e31cf102b1b07e06d37e979f19106b82e8cab7dc8df81789ab6b24587605aa3387254057732a268368c4074f92461f6f5125bc1cba4e62e18cef27'
         '89ca262c95713e773662fb81e379bc2b63d2c93072b909f8f1eaaafee5289359fd729a476eb66568f893986a53e9c689dccfc4aeeeef62cb736cff466c463f7d'
+        SKIP
         SKIP
         SKIP)
 
@@ -59,6 +61,7 @@ prepare() {
   patch -Np1 -i ../cosmic-greeter-display-manager.patch
   patch -Np1 -i ../cosmic-greeter-lto.patch
   patch -Np1 -i ../eigindos-layout-label.patch
+  patch -Np1 -i ../eigindos-password-prompt.patch
   # EigindOS: the built-in login background (shown until a user has logged in once) is the Dettifoss wallpaper
   cp ../eigindos-background.png res/background.png
 }
