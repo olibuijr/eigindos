@@ -18,7 +18,7 @@ defaults, a silent Plymouth boot, and the drivers a machine needs, picked for th
 All packages install from the USB stick. Create a local account offline or connect to the internet and
 [sign in with Eigind ID](#eigind-id-login-pilot) to use one password for the desktop and Eigind apps.
 
-[Download EigindOS 2026.12.13 (build 4)](https://github.com/olibuijr/eigindos/releases/tag/v2026.12.13-4) · [Installation guide](#installing)
+[Download EigindOS 2026.12.14 (build 6)](https://github.com/olibuijr/eigindos/releases/tag/v2026.12.14-2) · [Installation guide](#installing)
 
 The distribution is called EigindOS, but **the Arch package repositories are not rebranded**: package names, mirrors
 and keyrings are Arch's own, and an installed system updates with `pacman -Syu` from the normal Arch mirrors.
@@ -145,19 +145,19 @@ file to 2 GiB. Put all four files in an empty folder. Join the parts in order an
 - **Linux and macOS** (Terminal, in the download folder):
 
   ```sh
-  cat eigindos-2026.12.13-4-x86_64.iso.part0 eigindos-2026.12.13-4-x86_64.iso.part1 eigindos-2026.12.13-4-x86_64.iso.part2 > eigindos.iso
+  cat eigindos-2026.12.14-2-x86_64.iso.part0 eigindos-2026.12.14-2-x86_64.iso.part1 eigindos-2026.12.14-2-x86_64.iso.part2 > eigindos.iso
   shasum -a 256 eigindos.iso        # or: sha256sum eigindos.iso
   ```
 
 - **Windows** (Command Prompt, in the download folder):
 
   ```bat
-  copy /b eigindos-2026.12.13-4-x86_64.iso.part0 + eigindos-2026.12.13-4-x86_64.iso.part1 + eigindos-2026.12.13-4-x86_64.iso.part2 eigindos.iso
+  copy /b eigindos-2026.12.14-2-x86_64.iso.part0 + eigindos-2026.12.14-2-x86_64.iso.part1 + eigindos-2026.12.14-2-x86_64.iso.part2 eigindos.iso
   certutil -hashfile eigindos.iso SHA256
   ```
 
 Compare the result with the `.iso` line in `SHA256SUMS`. The SHA-256 for **build 4** is
-`d3a093b68740efbb222b2f17733f5528fe266697bedb486bd830db153da9a7d8`.
+`178e4751f4c41ea621a347305be670994db54a41ba9dfd2e8709546dff24a14f`.
 If the hashes differ, stop and download the parts again.
 
 ### 2. Write it to a USB stick
