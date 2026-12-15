@@ -1,0 +1,19 @@
+# Maintainer: EigindOS
+# The EigindOS signing keys for pacman: the build key signs [eigindos], the testing key [eigindos-testing].
+# Developer keys are never added here (pacman cannot limit a key to one repository); see
+# references/signed-repo-plan.md in the eigindos skill.
+pkgname=eigindos-keyring
+pkgver=20261215
+pkgrel=1
+pkgdesc="EigindOS package signing keys"
+arch=(any)
+license=(GPL-3.0-only)
+depends=(pacman)
+install=eigindos-keyring.install
+source=(eigindos.gpg eigindos-trusted eigindos-revoked)
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -Dm644 -t "$pkgdir/usr/share/pacman/keyrings" \
+    "$srcdir/eigindos.gpg" "$srcdir/eigindos-trusted" "$srcdir/eigindos-revoked"
+}
