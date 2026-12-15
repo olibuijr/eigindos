@@ -18,7 +18,7 @@ defaults, a silent Plymouth boot, and the drivers a machine needs, picked for th
 All packages install from the USB stick. Create a local account offline or connect to the internet and
 [sign in with Eigind ID](#eigind-id-login-pilot) to use one password for the desktop and Eigind apps.
 
-[Download EigindOS 2026.12.14 (build 6)](https://github.com/olibuijr/eigindos/releases/tag/v2026.12.14-2) · [Installation guide](#installing)
+[Download EigindOS 2026.12.15 (build 7)](https://github.com/olibuijr/eigindos/releases/tag/v2026.12.15-1) · [Installation guide](#installing)
 
 The distribution is called EigindOS, but **the Arch package repositories are not rebranded**: package names, mirrors
 and keyrings are Arch's own, and an installed system updates with `pacman -Syu` from the normal Arch mirrors.
@@ -138,27 +138,36 @@ A local installation works offline. The optional Eigind ID sign-in needs an inte
 
 ### 1. Download the ISO
 
-Get the three `.iso.partN` files and `SHA256SUMS` from the
+Get the three `.iso.partN` files, `SHA256SUMS` and `SHA256SUMS.sig` from the
 [latest release](https://github.com/olibuijr/eigindos/releases/latest). The ISO is split because GitHub limits each
-file to 2 GiB. Put all four files in an empty folder. Join the parts in order and check the result.
+file to 2 GiB. Put all five files in an empty folder. Join the parts in order and check the result.
 
 - **Linux and macOS** (Terminal, in the download folder):
 
   ```sh
-  cat eigindos-2026.12.14-2-x86_64.iso.part0 eigindos-2026.12.14-2-x86_64.iso.part1 eigindos-2026.12.14-2-x86_64.iso.part2 > eigindos.iso
+  cat eigindos-2026.12.15-1-x86_64.iso.part0 eigindos-2026.12.15-1-x86_64.iso.part1 eigindos-2026.12.15-1-x86_64.iso.part2 > eigindos.iso
   shasum -a 256 eigindos.iso        # or: sha256sum eigindos.iso
   ```
 
 - **Windows** (Command Prompt, in the download folder):
 
   ```bat
-  copy /b eigindos-2026.12.14-2-x86_64.iso.part0 + eigindos-2026.12.14-2-x86_64.iso.part1 + eigindos-2026.12.14-2-x86_64.iso.part2 eigindos.iso
+  copy /b eigindos-2026.12.15-1-x86_64.iso.part0 + eigindos-2026.12.15-1-x86_64.iso.part1 + eigindos-2026.12.15-1-x86_64.iso.part2 eigindos.iso
   certutil -hashfile eigindos.iso SHA256
   ```
 
-Compare the result with the `.iso` line in `SHA256SUMS`. The SHA-256 for **build 4** is
-`178e4751f4c41ea621a347305be670994db54a41ba9dfd2e8709546dff24a14f`.
+Compare the result with the `.iso` line in `SHA256SUMS`. The SHA-256 for **build 7** is
+`2f61707b8b7fb8e77b402cb3fba6536f39dab39e3bd46531e45686554ff4a092`.
 If the hashes differ, stop and download the parts again.
+
+`SHA256SUMS` is signed with the EigindOS Build Key (`E51A 47B8 101A CD38 288A EF10 BF13 2E54 2C11 A10C`). With GnuPG:
+
+```sh
+curl -fsSLO https://eigindos.olibuijr.com/keys/eigindos.asc && gpg --import eigindos.asc
+gpg --verify SHA256SUMS.sig SHA256SUMS
+```
+
+It must say "Good signature from EigindOS Build Key". More on https://eigindos.olibuijr.com/download/
 
 ### 2. Write it to a USB stick
 
