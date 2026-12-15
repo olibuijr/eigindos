@@ -1,0 +1,43 @@
+#!/bin/sh
+# Eigind Build job "packages" (build node): builds every packages/<name> whose version is not in the
+# published [eigindos] repository yet. The packages go to out/repo/ as the job's artifacts; the
+# "publish" job signs them on titan. Prebuilt packages (packages/apple-t2, packages/t2linux) are not
+# built here: publish takes them from titan's checkout, because the Apple firmware is not in git.
+set -eu
+root=$PWD
+out=$root/out/repo
+mkdir -p "$out"
+db=${EIGINDOS_REPO_URL:-https://eigindos.olibuijr.com/repo}/eigindos/x86_64/eigindos.db
+published=$(mktemp)
+curl -fsL "$db" 2>/dev/null | bsdtar -tf - 2>/dev/null | sed -n 's,/$,,p' | sort -u > "$published" || true
+echo "published: $(wc -l < "$published") packages"
+
+builder=""
+if [ "$(id -u)" = 0 ]; then
+  # makepkg refuses to run as root (root build hosts use systemd-nspawn).
+  id eigindosbuild >/dev/null 2>&1 || useradd -m eigindosbuild
+  builder=eigindosbuild
+  chown -R eigindosbuild "$root/packages" "$out"
+fi
+
+failed=""
+for dir in "$root"/packages/*/; do
+  name=$(basename "$dir")
+  [ -f "$dir/PKGBUILD" ] || continue
+  want=$(cd "$dir" && bash -c '. ./PKGBUILD; for n in "${pkgname[@]}"; do echo "$n-${epoch:+$epoch:}$pkgver-$pkgrel"; done')
+  missing=""
+  for p in $want; do grep -qx "$p" "$published" || missing="$missing $p"; done
+  if [ -z "$missing" ]; then echo "== $name: published"; continue; fi
+  echo "== $name: building$missing"
+  cmd="cd '$dir' && PKGDEST='$out' makepkg --nodeps --noconfirm --cleanbuild --force"
+  if [ -n "$builder" ]; then
+    ok=0; runuser -u "$builder" -- env PATH="$HOME/.cargo/bin:/usr/bin" RUSTUP_HOME="$HOME/.rustup" \
+      CARGO_HOME=/tmp/eigindosbuild-cargo HOME=/home/eigindosbuild sh -c "$cmd" || ok=1
+  else
+    ok=0; env PATH="$HOME/.cargo/bin:/usr/bin" sh -c "$cmd" || ok=1
+  fi
+  [ "$ok" = 0 ] || failed="$failed $name"
+done
+rm -f "$out"/*-debug-*.pkg.tar.zst "$published"
+ls -l "$out"
+if [ -n "$failed" ]; then echo "failed:$failed" >&2; exit 1; fi

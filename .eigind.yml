@@ -1,0 +1,20 @@
+version: 1
+# EigindOS packages (packages/*) are built on a build node and published to the signed [eigindos]
+# repository at https://eigindos.olibuijr.com/repo/. "publish" runs on titan's deployer, which holds
+# the signing key (never on a node). See ci/build-packages.sh and ci/publish-repo.sh.
+jobs:
+  - name: packages
+    executor: native
+    branches: [main]
+    run:
+      - sh ci/build-packages.sh
+    artifacts:
+      - out/repo/*.pkg.tar.zst
+
+  - name: publish
+    needs: [packages]
+    executor: native
+    branches: [main]
+    environment: eigindos-repo
+    run:
+      - sh ci/publish-repo.sh
