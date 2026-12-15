@@ -12,6 +12,8 @@ published=$(mktemp)
 curl -fsL "$db" 2>/dev/null | bsdtar -tf - 2>/dev/null | sed -n 's,/$,,p' | sort -u > "$published" || true
 echo "published: $(wc -l < "$published") packages"
 
+# On a node the toolchains live in the build home (EIGIND_HOST_HOME), not in $HOME.
+tools=${EIGIND_HOST_HOME:-$HOME}
 builder=""
 if [ "$(id -u)" = 0 ]; then
   # makepkg refuses to run as root (root build hosts use systemd-nspawn).
@@ -31,10 +33,10 @@ for dir in "$root"/packages/*/; do
   echo "== $name: building$missing"
   cmd="cd '$dir' && PKGDEST='$out' makepkg --nodeps --noconfirm --cleanbuild --force"
   if [ -n "$builder" ]; then
-    ok=0; runuser -u "$builder" -- env PATH="$HOME/.cargo/bin:/usr/bin" RUSTUP_HOME="$HOME/.rustup" \
+    ok=0; runuser -u "$builder" -- env PATH="$tools/.cargo/bin:/usr/bin" RUSTUP_HOME="$tools/.rustup" \
       CARGO_HOME=/tmp/eigindosbuild-cargo HOME=/home/eigindosbuild sh -c "$cmd" || ok=1
   else
-    ok=0; env PATH="$HOME/.cargo/bin:/usr/bin" sh -c "$cmd" || ok=1
+    ok=0; env PATH="$tools/.cargo/bin:/usr/bin" RUSTUP_HOME="$tools/.rustup" CARGO_HOME="$tools/.cargo" sh -c "$cmd" || ok=1
   fi
   [ "$ok" = 0 ] || failed="$failed $name"
 done
