@@ -6,7 +6,7 @@
 set -eu
 root=$PWD
 out=$root/out/repo
-mkdir -p "$out"
+mkdir -p "$out" "$root/out/build"
 db=${EIGINDOS_REPO_URL:-https://eigindos.olibuijr.com/repo}/eigindos/x86_64/eigindos.db
 published=$(mktemp)
 curl -fsL "$db" 2>/dev/null | bsdtar -tf - 2>/dev/null | sed -n 's,/$,,p' | sort -u > "$published" || true
@@ -19,7 +19,7 @@ if [ "$(id -u)" = 0 ]; then
   # makepkg refuses to run as root (root build hosts use systemd-nspawn).
   id eigindosbuild >/dev/null 2>&1 || useradd -m eigindosbuild
   builder=eigindosbuild
-  chown -R eigindosbuild "$root/packages" "$out"
+  chown -R eigindosbuild "$root/packages" "$out" "$root/out/build"
 fi
 
 failed=""
@@ -31,7 +31,9 @@ for dir in "$root"/packages/*/; do
   for p in $want; do grep -qx "$p" "$published" || missing="$missing $p"; done
   if [ -z "$missing" ]; then echo "== $name: published"; continue; fi
   echo "== $name: building$missing"
-  cmd="cd '$dir' && PKGDEST='$out' makepkg --nodeps --noconfirm --cleanbuild --force"
+  # BUILDDIR keeps makepkg's src/ out of the package folder (eigindos-shortcuts keeps its code in src/).
+  # The nodes run cargo offline for the forge's own builds; these recipes fetch their crates.
+  cmd="cd '$dir' && BUILDDIR='$root/out/build' PKGDEST='$out' CARGO_NET_OFFLINE=false makepkg --nodeps --noconfirm --cleanbuild --force"
   if [ -n "$builder" ]; then
     ok=0; runuser -u "$builder" -- env PATH="$tools/.cargo/bin:/usr/bin" RUSTUP_HOME="$tools/.rustup" \
       CARGO_HOME=/tmp/eigindosbuild-cargo HOME=/home/eigindosbuild sh -c "$cmd" || ok=1
