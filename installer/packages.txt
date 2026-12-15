@@ -17,6 +17,7 @@ cosmic-greeter-eigindos
 cosmic-osk
 eigindos-shortcuts
 eigindos-settings
+eigindos-keyring
 # sched-ext schedulers, shipped disabled (opt-in: SCX_SCHEDULER in /etc/default/scx, then enable scx.service)
 scx-scheds
 cosmic-icon-theme

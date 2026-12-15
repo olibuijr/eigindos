@@ -665,8 +665,10 @@ custom = [
     "rm -f /var/lib/pacman/sync/*.db /var/lib/pacman/sync/*.db.sig",
     # zram sizing comes from eigindos-settings (/usr/lib/systemd/zram-generator.conf); archinstall's /etc copy would override it
     "rm -f /etc/systemd/zram-generator.conf",
-    # the [eigindos] repo exists only on the install medium; drop it so pacman -Sy works (until EigindOS hosts a signed repo)
+    # the install medium's [eigindos] (file://) goes; the signed one on eigindos.olibuijr.com takes its place, before [core]
     "sed -i '/^\\[eigindos\\]$/,/^$/d' /etc/pacman.conf",
+    "sed -i '0,/^\\[core\\]/s||[eigindos]\\nSigLevel = Required\\nServer = https://eigindos.olibuijr.com/repo/$repo/$arch\\n\\n[core]|' /etc/pacman.conf",
+    "pacman-key --populate eigindos",
     # silent boot: Plymouth theme, initramfs hook, greeter that hands over from the splash
     f"install -d {THEME} && cp -a /usr/share/plymouth/themes/spinner/. {THEME}/ && rm -f {THEME}/spinner.plymouth",
     put("/usr/share/plymouth/themes/eigindos/watermark.png", "logo.png"),

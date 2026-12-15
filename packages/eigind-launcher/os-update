@@ -1,10 +1,12 @@
 #!/bin/sh
 # os-update protocol 2
 # Runs as root through pkexec for Eigind Launcher's "EigindOS updates" page. It takes no input
-# from the caller: it upgrades from the Arch repositories (the keyring first, so packages signed
-# with a new key verify), then reads the list of EigindOS's own packages from the Eigind feed
-# over HTTPS, downloads the ones that are newer than what is installed, checks each against the
-# list's SHA-256 and installs them. Because nothing the caller can write reaches pacman, the
+# from the caller. With the signed [eigindos] repository in /etc/pacman.conf (eigindos-keyring adds
+# it) it upgrades the keyrings first, so packages signed with a new key verify, then everything with
+# pacman -Su: Arch's packages and EigindOS's own. Without it (installs from before 2026-12-15) it
+# upgrades from Arch, then reads the list of EigindOS's own packages from the Eigind feed over
+# HTTPS, downloads the ones that are newer than what is installed (and eigindos-keyring, which
+# adds the repository), checks each against the list's SHA-256 and installs them. Because nothing the caller can write reaches pacman, the
 # polkit action lets an active local session run it without a password.
 # Signals are ignored so that closing the Launcher cannot stop pacman half-way.
 # /etc/eigind-launcher/feed (root-owned, optional) names another feed, for testing.
@@ -16,6 +18,14 @@ feed=https://apps.olibuijr.com
 if [ -r /etc/eigind-launcher/feed ]; then
   other=$(head -n 1 /etc/eigind-launcher/feed)
   [ -z "$other" ] || feed=${other%/}
+fi
+
+has_repo() { grep -q '^\[eigindos\]' /etc/pacman.conf; }
+
+if has_repo; then
+  pacman -Sy --noconfirm --noprogressbar --needed archlinux-keyring eigindos-keyring
+  pacman -Su --noconfirm --noprogressbar
+  exit 0
 fi
 
 pacman -Sy --noconfirm --noprogressbar --needed archlinux-keyring
@@ -50,4 +60,9 @@ while read -r name version sha size file flag; do
 done <"$dir/packages.txt"
 if [ $# -gt 0 ]; then
   pacman -U --noconfirm --noprogressbar "$@"
+fi
+# eigindos-keyring from the feed adds the signed repository: take what it has newer at once.
+if has_repo; then
+  pacman -Sy --noconfirm --noprogressbar
+  pacman -Su --noconfirm --noprogressbar
 fi

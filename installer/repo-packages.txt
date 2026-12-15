@@ -5,7 +5,7 @@ intel-ucode amd-ucode archlinux-keyring
 # Extra base tools (installer/packages.txt)
 base-devel git openssh nano usbutils
 # COSMIC desktop (official Arch packages; no cosmic-initial-setup)
-cosmic-session cosmic-comp cosmic-panel cosmic-applets cosmic-app-library cosmic-bg cosmic-greeter-eigindos cosmic-osk eigindos-shortcuts eigindos-settings scx-scheds
+cosmic-session cosmic-comp cosmic-panel cosmic-applets cosmic-app-library cosmic-bg cosmic-greeter-eigindos cosmic-osk eigindos-shortcuts eigindos-settings eigindos-keyring scx-scheds
 cosmic-icon-theme cosmic-idle cosmic-launcher pop-launcher cosmic-notifications cosmic-osd-eigindos cosmic-randr
 cosmic-screenshot cosmic-settings cosmic-settings-daemon cosmic-workspaces cosmic-files cosmic-terminal
 cosmic-text-editor cosmic-player cosmic-wallpapers xdg-desktop-portal-cosmic xorg-xwayland greetd

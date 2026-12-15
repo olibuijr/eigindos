@@ -4,8 +4,8 @@
 # references/signed-repo-plan.md in the eigindos skill.
 pkgname=eigindos-keyring
 pkgver=20261215
-pkgrel=1
-pkgdesc="EigindOS package signing keys"
+pkgrel=2
+pkgdesc="EigindOS package signing keys and the signed [eigindos] repository"
 arch=(any)
 license=(GPL-3.0-only)
 depends=(pacman)

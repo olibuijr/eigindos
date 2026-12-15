@@ -1,7 +1,7 @@
 # Maintainer: EigindOS
 pkgname=eigind-launcher
 pkgver=0.2.19
-pkgrel=1
+pkgrel=2
 pkgdesc="Browse, install and open Eigind apps, and keep EigindOS up to date"
 arch=(x86_64)
 url="https://apps.olibuijr.com"

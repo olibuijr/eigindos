@@ -1,7 +1,16 @@
+# Keys for pacman, and the signed [eigindos] repository in /etc/pacman.conf (before [core]: its
+# packages replace some of Arch's). Installed systems get this package once through Eigind Launcher's
+# feed; from then on pacman -Syu updates EigindOS's own packages too.
+add_repo() {
+  grep -q '^\[eigindos\]' etc/pacman.conf && return 0
+  sed -i '0,/^\[core\]/s||[eigindos]\nSigLevel = Required\nServer = https://eigindos.olibuijr.com/repo/$repo/$arch\n\n[core]|' etc/pacman.conf
+}
+
 post_upgrade() {
   if usr/bin/pacman-key -l >/dev/null 2>&1; then
     usr/bin/pacman-key --populate eigindos
   fi
+  add_repo
 }
 
 post_install() {
