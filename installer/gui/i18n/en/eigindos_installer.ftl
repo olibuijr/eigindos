@@ -86,3 +86,17 @@ time-zone = Time zone: { $zone }
 time-zone-label = Time zone
 tz-search = Search for a city or region
 password-short = Use at least { $min } characters.
+
+# Network
+network-title = Connect to Wi-Fi
+network-connected = Connected to the network
+network-none = Not connected
+wifi-scanning = Looking for Wi-Fi networks…
+wifi-none = No Wi-Fi adapter was found. Plug in a network cable, or continue without a network.
+wifi-password = Wi-Fi password
+wifi-connect = Connect
+wifi-connecting = Connecting…
+wifi-failed = Could not connect. Check the password and try again.
+wifi-rescan = Search again
+network-skip-hint = You can continue without a network.
+

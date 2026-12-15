@@ -86,3 +86,17 @@ time-zone = Tímabelti: { $zone }
 time-zone-label = Tímabelti
 tz-search = Leitaðu að borg eða svæði
 password-short = Notaðu að minnsta kosti { $min } stafi.
+
+# Network
+network-title = Tengjast Wi-Fi
+network-connected = Tengt við netið
+network-none = Ekki tengt
+wifi-scanning = Leita að Wi-Fi netum…
+wifi-none = Ekkert Wi-Fi kort fannst. Tengdu netsnúru eða haltu áfram án nets.
+wifi-password = Lykilorð Wi-Fi
+wifi-connect = Tengjast
+wifi-connecting = Tengist…
+wifi-failed = Tenging mistókst. Athugaðu lykilorðið og reyndu aftur.
+wifi-rescan = Leita aftur
+network-skip-hint = Þú getur haldið áfram án nets.
+

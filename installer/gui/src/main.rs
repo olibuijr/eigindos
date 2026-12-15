@@ -240,6 +240,85 @@ fn apply_keyboard(l: &Layout) {
     });
 }
 
+#[derive(Clone, Debug)]
+pub struct Ap {
+    ssid: String,
+    secured: bool,
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::new();
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\x1b' {
+            for n in it.by_ref() {
+                if n.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn iwctl(args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("iwctl").args(args).output().ok()?;
+    Some(strip_ansi(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// True when the live system has a default route (cable or Wi-Fi).
+fn online() -> bool {
+    std::fs::read_to_string("/proc/net/route")
+        .map(|t| t.lines().skip(1).any(|l| l.split_whitespace().nth(1) == Some("00000000")))
+        .unwrap_or(false)
+}
+
+fn wifi_device() -> Option<String> {
+    iwctl(&["station", "list"])?
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.contains("---") && !l.contains("Devices in") && !l.starts_with("Name") && !l.contains("No devices"))
+        .find_map(|l| l.split_whitespace().next().map(str::to_string))
+}
+
+/// Scans with iwd (the live image ships it) and returns the device and the networks, strongest first.
+fn wifi_scan() -> Result<(String, Vec<Ap>), String> {
+    let dev = wifi_device().ok_or_else(|| "no-device".to_string())?;
+    let _ = iwctl(&["station", &dev, "scan"]);
+    std::thread::sleep(Duration::from_secs(2));
+    let text = iwctl(&["station", &dev, "get-networks"]).ok_or_else(|| "iwctl".to_string())?;
+    let mut aps: Vec<Ap> = Vec::new();
+    for line in text.lines() {
+        let l = line.trim_start().trim_start_matches('>').trim();
+        if l.is_empty() || l.contains("---") || l.contains("Available networks") || l.starts_with("Network name") {
+            continue;
+        }
+        let parts: Vec<&str> = l.split("  ").map(str::trim).filter(|p| !p.is_empty()).collect();
+        if parts.len() >= 2 && !aps.iter().any(|a| a.ssid == parts[0]) {
+            aps.push(Ap { ssid: parts[0].to_string(), secured: parts[1] != "open" });
+        }
+    }
+    Ok((dev, aps))
+}
+
+fn wifi_connect(dev: &str, ssid: &str, pass: &str) -> bool {
+    let mut args: Vec<&str> = Vec::new();
+    if !pass.is_empty() {
+        args.extend(["--passphrase", pass]);
+    }
+    args.extend(["station", dev, "connect", ssid]);
+    let _ = iwctl(&args);
+    for _ in 0..20 {
+        if online() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    false
+}
+
 fn scan_disks() -> Result<Vec<Disk>, String> {
     let out = std::process::Command::new(tool("eigindos-disks"))
         .arg("--json")
@@ -342,6 +421,7 @@ impl Logo {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Welcome,
+    Network,
     Disk,
     Account,
     Erase,
@@ -354,6 +434,7 @@ impl Page {
     fn name(self) -> &'static str {
         match self {
             Page::Welcome => "welcome",
+            Page::Network => "network",
             Page::Disk => "disk",
             Page::Account => "account",
             Page::Erase => "erase",
@@ -365,9 +446,10 @@ impl Page {
     fn step(self) -> Option<usize> {
         match self {
             Page::Welcome => Some(0),
-            Page::Disk => Some(1),
-            Page::Account => Some(2),
-            Page::Erase => Some(3),
+            Page::Network => Some(1),
+            Page::Disk => Some(2),
+            Page::Account => Some(3),
+            Page::Erase => Some(4),
             _ => None,
         }
     }
@@ -403,6 +485,12 @@ pub enum Message {
     Reboot,
     Retry,
     SkipNetwork,
+    WifiList(Result<(String, Vec<Ap>), String>),
+    WifiPick(String),
+    WifiPass(String),
+    WifiConnect,
+    WifiDone(bool),
+    WifiRescan,
     TzEdit,
     TzQuery(String),
     TzPick(String),
@@ -448,6 +536,13 @@ pub struct App {
     pm: u32,
     label: String,
     phase: String,
+    online: bool,
+    wifi: Option<Result<Vec<Ap>, String>>,
+    wifi_dev: String,
+    wifi_sel: Option<String>,
+    wifi_pass: String,
+    wifi_busy: bool,
+    wifi_failed: bool,
     fail_touched: bool,
     fail_log: Vec<String>,
     show_details: bool,
@@ -484,11 +579,20 @@ impl App {
     fn can_next(&self) -> bool {
         match self.page {
             Page::Welcome => uefi(),
+            Page::Network => !self.wifi_busy,
             Page::Disk => self.selected_disk().is_some(),
             Page::Account => self.account_valid() && !self.checking,
             Page::Erase => true,
             _ => false,
         }
+    }
+
+    fn wifi_scan_task(&mut self) -> Task<Message> {
+        self.wifi_busy = true;
+        self.wifi = None;
+        cosmic::task::future(async {
+            Message::WifiList(tokio::task::spawn_blocking(wifi_scan).await.unwrap_or(Err("scan".into())))
+        })
     }
 
     fn refresh_hostname(&mut self) {
@@ -522,6 +626,11 @@ impl App {
         self.page = page;
         self.write_qa_state();
         match page {
+            Page::Network => {
+                self.online = online();
+                self.wifi_failed = false;
+                self.wifi_scan_task()
+            }
             Page::Disk => {
                 self.battery_low = on_battery();
                 self.disks = None;
@@ -768,6 +877,13 @@ impl Application for App {
             pm: 0,
             label: String::new(),
             phase: String::new(),
+            online: online(),
+            wifi: None,
+            wifi_dev: String::new(),
+            wifi_sel: None,
+            wifi_pass: String::new(),
+            wifi_busy: false,
+            wifi_failed: false,
             fail_touched: false,
             fail_log: Vec::new(),
             show_details: false,
@@ -864,7 +980,8 @@ impl Application for App {
             Message::Next => {
                 if self.can_next() {
                     return match self.page {
-                        Page::Welcome => self.goto(Page::Disk),
+                        Page::Welcome => self.goto(Page::Network),
+                        Page::Network => self.goto(Page::Disk),
                         Page::Disk => self.goto(Page::Account),
                         Page::Account if self.cloud => {
                             self.checking = true;
@@ -882,7 +999,8 @@ impl Application for App {
             }
             Message::StartInstall => return self.start_install(),
             Message::Back => match self.page {
-                Page::Disk => return self.goto(Page::Welcome),
+                Page::Network if !self.wifi_busy => return self.goto(Page::Welcome),
+                Page::Disk => return self.goto(Page::Network),
                 Page::Account => return self.goto(Page::Disk),
                 Page::Erase => return self.goto(Page::Account),
                 _ => {}
@@ -990,6 +1108,7 @@ impl Application for App {
                 self.editing_host = false;
             }
             Message::Tick => match self.page {
+                Page::Network => self.online = online(),
                 Page::Disk => {
                     self.battery_low = on_battery();
                     if !self.scanning {
@@ -1024,6 +1143,46 @@ impl Application for App {
             Message::SkipNetwork => {
                 // eigindos-install (wait_network) stops waiting when this file exists
                 let _ = std::fs::write(format!("{RUN_DIR}/skip-network"), b"");
+            }
+            Message::WifiRescan => {
+                if !self.wifi_busy {
+                    return self.wifi_scan_task();
+                }
+            }
+            Message::WifiList(r) => {
+                self.wifi_busy = false;
+                self.online = online();
+                self.wifi = Some(r.map(|(dev, aps)| {
+                    self.wifi_dev = dev;
+                    aps
+                }));
+            }
+            Message::WifiPick(s) => {
+                if !self.wifi_busy {
+                    self.wifi_sel = Some(s);
+                    self.wifi_pass.clear();
+                    self.wifi_failed = false;
+                    return widget::text_input::focus(Self::id("wifipass"));
+                }
+            }
+            Message::WifiPass(s) => self.wifi_pass = s,
+            Message::WifiConnect => {
+                if let (false, Some(ssid)) = (self.wifi_busy, self.wifi_sel.clone()) {
+                    self.wifi_busy = true;
+                    self.wifi_failed = false;
+                    let (dev, pass) = (self.wifi_dev.clone(), self.wifi_pass.clone());
+                    return cosmic::task::future(async move {
+                        Message::WifiDone(tokio::task::spawn_blocking(move || wifi_connect(&dev, &ssid, &pass)).await.unwrap_or(false))
+                    });
+                }
+            }
+            Message::WifiDone(ok) => {
+                self.wifi_busy = false;
+                self.online = ok || online();
+                self.wifi_failed = !self.online;
+                if self.online {
+                    self.wifi_pass.clear();
+                }
             }
             Message::Retry => {
                 self.child = None;
@@ -1068,7 +1227,7 @@ impl Application for App {
         let period = match self.page {
             Page::Progress => Some(250),
             Page::Done => Some(500),
-            Page::Disk => Some(2000),
+            Page::Disk | Page::Network => Some(2000),
             _ => None,
         };
         if let Some(ms) = period {
@@ -1170,6 +1329,7 @@ impl App {
         let step = self.page.step().unwrap_or(0);
         let (body, footer) = match self.page {
             Page::Welcome => self.view_welcome(),
+            Page::Network => self.view_network(),
             Page::Disk => self.view_disk(),
             Page::Account => self.view_account(),
             _ => self.view_erase(),
@@ -1306,7 +1466,7 @@ impl App {
         let mut row = widget::row::with_capacity(4)
             .spacing(10)
             .align_y(Alignment::Center);
-        for i in 0..4 {
+        for i in 0..5 {
             let color = if i == current { GREEN } else { DIM };
             row = row.push(
                 widget::container(widget::space::horizontal())
@@ -1459,6 +1619,66 @@ impl App {
             fl!("show-wallpaper")
         }).on_press(Message::ToggleBackdrop);
         (body.into(), self.footer(Some(toggle.into()), Some(self.next_button())))
+    }
+
+    fn view_network(&self) -> (Element<'_, Message>, Element<'_, Message>) {
+        let mut body = widget::column::with_capacity(8).spacing(10);
+        body = body.push(self.title(fl!("network-title")));
+        body = body.push(widget::text(if self.online { fl!("network-connected") } else { fl!("network-none") })
+            .class(colored(if self.online { GREEN } else { SECOND }))
+            .width(Length::Fill)
+            .center());
+        match &self.wifi {
+            None => body = body.push(self.secondary(fl!("wifi-scanning"), 14.0)),
+            Some(Err(_)) => body = body.push(self.secondary(fl!("wifi-none"), 14.0)),
+            Some(Ok(aps)) => {
+                let mut list = widget::column::with_capacity(aps.len()).spacing(6);
+                for a in aps {
+                    let sel = self.wifi_sel.as_deref() == Some(a.ssid.as_str());
+                    let name = if a.secured { format!("{} 🔒", a.ssid) } else { a.ssid.clone() };
+                    let mut row = widget::row::with_capacity(2).align_y(Alignment::Center).push(widget::text(name).width(Length::Fill));
+                    if sel {
+                        row = row.push(widget::icon(self.icons.check_accent.clone()).size(20));
+                    }
+                    let card = widget::container(row).padding(12).width(Length::Fill).class(solid(
+                        if sel { CARD_SEL } else { CARD },
+                        if sel { Some(ACCENT) } else { None },
+                        12.0,
+                    ));
+                    list = list.push(widget::mouse_area(card).on_press(Message::WifiPick(a.ssid.clone())));
+                }
+                body = body.push(widget::scrollable(list).height(Length::Fill));
+            }
+        }
+        if let Some(Ok(aps)) = &self.wifi {
+            if let Some(ap) = aps.iter().find(|a| Some(a.ssid.as_str()) == self.wifi_sel.as_deref()) {
+                if ap.secured {
+                    body = body.push(
+                        widget::text_input(fl!("wifi-password"), &self.wifi_pass)
+                            .id(Self::id("wifipass"))
+                            .password()
+                            .on_input(Message::WifiPass)
+                            .on_submit(|_| Message::WifiConnect),
+                    );
+                }
+                let mut b = widget::button::suggested(if self.wifi_busy { fl!("wifi-connecting") } else { fl!("wifi-connect") });
+                if !self.wifi_busy && (!ap.secured || !self.wifi_pass.is_empty()) {
+                    b = b.on_press(Message::WifiConnect);
+                }
+                body = body.push(b);
+            }
+        }
+        if self.wifi_failed {
+            body = body.push(self.banner(fl!("wifi-failed")));
+        }
+        body = body.push(
+            widget::row::with_capacity(2)
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(self.secondary(fl!("network-skip-hint"), 12.0))
+                .push(widget::button::link(fl!("wifi-rescan")).on_press(Message::WifiRescan)),
+        );
+        (body.into(), self.footer(Some(self.back_button()), Some(self.next_button())))
     }
 
     fn view_disk(&self) -> (Element<'_, Message>, Element<'_, Message>) {
