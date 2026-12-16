@@ -3,17 +3,20 @@
 # zram sized to RAM (max 16 GB) and swap sysctls. Stock Arch kernel; scx-scheds is shipped but left disabled.
 pkgname=eigindos-settings
 pkgver=0.1.0
-pkgrel=2
-pkgdesc="EigindOS defaults: zram and swap tuning, boot menu theme"
+pkgrel=3
+pkgdesc="EigindOS defaults: zram and swap tuning, icon theme dirs, boot menu theme"
 arch=(any)
 license=(MIT)
 depends=(zram-generator systemd)
-source=(zram-generator.conf 70-eigindos.conf)
-sha256sums=('SKIP' 'SKIP')
+source=(zram-generator.conf 70-eigindos.conf eigindos-icons.sh eigindos-icon-dirs.conf)
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 "$srcdir/zram-generator.conf" "$pkgdir/usr/lib/systemd/zram-generator.conf"
   install -Dm644 "$srcdir/70-eigindos.conf" "$pkgdir/usr/lib/sysctl.d/70-eigindos.conf"
+  # Icon theme directories COSMIC's frozen icon-theme cache must see from the start.
+  install -Dm644 "$srcdir/eigindos-icons.sh" "$pkgdir/etc/profile.d/eigindos-icons.sh"
+  install -Dm644 "$srcdir/eigindos-icon-dirs.conf" "$pkgdir/usr/lib/tmpfiles.d/eigindos-icon-dirs.conf"
   # Limine boot menu theme (branding/boot/make), copied to the ESP by eigindos-bootmenu
   install -Dm644 "$startdir/../../branding/boot/background.png" "$pkgdir/usr/share/eigindos/boot/background.png"
   install -Dm644 "$startdir/../../branding/boot/font.bin" "$pkgdir/usr/share/eigindos/boot/font.bin"
