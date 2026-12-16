@@ -1,14 +1,27 @@
 # Keys for pacman, and the signed [eigindos] repository in /etc/pacman.conf (before [core]: its
 # packages replace some of Arch's). Installed systems get this package once through Eigind Launcher's
 # feed; from then on pacman -Syu updates EigindOS's own packages too.
+# Only the build key is trusted here. Older versions also trusted the testing key, which pacman would
+# then accept for [eigindos] as well; it is removed again unless eigindos-testing-keyring is installed
+# (that package trusts it for people who turned on [eigindos-testing]).
+testing_key=2FE6D9AFBD460FFBA63CDA439A08540123AFB07E
+
 add_repo() {
   grep -q '^\[eigindos\]' etc/pacman.conf && return 0
   sed -i '0,/^\[core\]/s||[eigindos]\nSigLevel = Required\nServer = https://eigindos.olibuijr.com/repo/$repo/$arch\n\n[core]|' etc/pacman.conf
 }
 
+drop_testing_key() {
+  [ -e usr/share/pacman/keyrings/eigindos-testing-trusted ] && return 0
+  if usr/bin/pacman-key --list-keys "$testing_key" >/dev/null 2>&1; then
+    usr/bin/pacman-key --delete "$testing_key" >/dev/null 2>&1 || true
+  fi
+}
+
 post_upgrade() {
   if usr/bin/pacman-key -l >/dev/null 2>&1; then
     usr/bin/pacman-key --populate eigindos
+    drop_testing_key
   fi
   add_repo
 }

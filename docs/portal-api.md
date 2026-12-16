@@ -32,6 +32,12 @@ Roles come from Eigind ID groups: eigindos-admins (admin), eigindos-developers (
 - POST /api/packages (multipart: package=<name>.pkg.tar.zst, signature=<same>.sig, max 512 MiB)
   -> verifies the detached signature against the developer's active keys and that .PKGINFO packager email is
   the developer's; stores it in the incoming queue -> 202 {id,pkgname,pkgver,status:"queued"}.
+  Package names: the first developer who uploads a pkgname owns it; uploads of that name by anyone else are
+  refused (409). Reserved names are refused (400): EigindOS's own packages (eigindos*, eigind-*,
+  cosmic-greeter*, cosmic-osd*, the T2 packages) and core system packages (linux*, pacman*,
+  archlinux-keyring, systemd*, glibc, filesystem, base, sudo, openssh, grub, limine, mkinitcpio*), plus the
+  portal's reserved_names setting. provides, replaces and conflicts may not name a reserved name or a
+  name another developer owns.
 - GET /api/packages -> the developer's uploads [{id,file,pkgname,pkgver,status: queued|published|rejected,
   message,uploaded_at,published_at}].
 
@@ -39,7 +45,23 @@ Roles come from Eigind ID groups: eigindos-admins (admin), eigindos-developers (
 The portal never holds a repository key. Titan pulls the incoming queue
 (GET /api/internal/incoming, POST /api/internal/incoming/{id}/done {status,message}, bearer token
 EIGINDOS_PORTAL_INTERNAL_TOKEN), re-signs each package with the EigindOS Testing Key and publishes
-[eigindos-testing] at /repo/eigindos-testing/x86_64/.
+[eigindos-testing] at /repo/eigindos-testing/x86_64/. Each queue entry carries key_fingerprint and
+signing_key (the armored public key of the developer key that signed it, null when that key is no longer
+active); titan verifies the developer's .sig against exactly that key before it re-signs, and refuses
+reserved package names again on its side.
+
+Using [eigindos-testing] on a machine: install the testing key first, then add the section to
+/etc/pacman.conf (after [eigindos], so a name in both comes from [eigindos]) and update:
+
+    pacman -S eigindos-testing-keyring
+
+    [eigindos-testing]
+    SigLevel = Required
+    Server = https://eigindos.olibuijr.com/repo/$repo/$arch
+
+eigindos-keyring trusts only the EigindOS Build Key. The testing key is trusted only through
+eigindos-testing-keyring, because pacman would accept a trusted testing key for [eigindos] too.
+Removing eigindos-testing-keyring removes the testing key from pacman's keyring.
 
 ## Repository index for the site
 publish writes /repo/eigindos/x86_64/packages.json (and the same for eigindos-testing):

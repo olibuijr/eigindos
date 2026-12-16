@@ -5,9 +5,14 @@
 # it) it upgrades the keyrings first, so packages signed with a new key verify, then everything with
 # pacman -Su: Arch's packages and EigindOS's own. Without it (installs from before 2026-12-15) it
 # upgrades from Arch, then reads the list of EigindOS's own packages from the Eigind feed over
-# HTTPS, downloads the ones that are newer than what is installed (and eigindos-keyring, which
-# adds the repository), checks each against the list's SHA-256 and installs them. Because nothing the caller can write reaches pacman, the
-# polkit action lets an active local session run it without a password.
+# HTTPS. pacman -U does not check signatures of local files, so the list itself must be signed:
+# packages.txt.sig, a detached signature by the EigindOS Build Key, checked with gpgv against the
+# key in pacman's keyring or, when it is not there, the copy in this package. Without a good
+# signature nothing from the feed is installed. It then downloads the listed packages that are
+# installed here and newer (and eigindos-keyring when it is missing, which adds the repository; the
+# feed cannot add any other package), checks each against the list's SHA-256 and installs them.
+# Because nothing the caller can write reaches pacman, the polkit action lets an active local
+# session run it without a password.
 # Signals are ignored so that closing the Launcher cannot stop pacman half-way.
 # /etc/eigind-launcher/feed (root-owned, optional) names another feed, for testing.
 exec 2>&1
@@ -31,12 +36,42 @@ fi
 pacman -Sy --noconfirm --noprogressbar --needed archlinux-keyring
 pacman -Su --noconfirm --noprogressbar
 
+build_key=E51A47B8101ACD38288AEF10BF132E542C11A10C
+shipped_key=/usr/lib/eigind-launcher/eigindos-build-key.gpg
+
 dir=$(mktemp -d /var/cache/eigind-os-update.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
 if ! curl -fsS --max-time 60 -o "$dir/packages.txt" "$feed/download/eigindos/packages.txt"; then
   echo "error: the Eigind feed did not answer, so EigindOS's own packages were not checked"
   exit 1
 fi
+if ! curl -fsS --max-time 60 -o "$dir/packages.txt.sig" "$feed/download/eigindos/packages.txt.sig"; then
+  echo "error: the EigindOS package list on the Eigind feed is not signed, so EigindOS's own packages were not updated"
+  exit 1
+fi
+
+# The Build Key: from pacman's keyring when it is there, otherwise the copy in this package.
+keyring="$dir/build-key.gpg"
+if ! { gpg --homedir /etc/pacman.d/gnupg --batch --quiet --no-permission-warning \
+         --export "$build_key" >"$keyring" 2>/dev/null && [ -s "$keyring" ]; }; then
+  if [ -s "$shipped_key" ]; then
+    cp "$shipped_key" "$keyring"
+  else
+    echo "error: the EigindOS Build Key is not on this computer, so the EigindOS package list cannot be checked"
+    exit 1
+  fi
+fi
+# gpgv must report a good signature whose primary key is the Build Key, and nothing bad.
+status=$(gpgv --homedir "$dir" --keyring "$keyring" --status-fd 1 \
+  "$dir/packages.txt.sig" "$dir/packages.txt" 2>/dev/null) || status=
+signer=$(printf '%s\n' "$status" | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print toupper($12) }')
+if [ "$signer" != "$build_key" ] ||
+  ! printf '%s\n' "$status" | grep -q '^\[GNUPG:\] GOODSIG ' ||
+  printf '%s\n' "$status" | grep -Eq '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) '; then
+  echo "error: the EigindOS package list is not signed by the EigindOS Build Key, so nothing from it was installed"
+  exit 1
+fi
+
 set --
 while read -r name version sha size file flag; do
   case $name in '' | \#*) continue ;; esac
@@ -44,11 +79,14 @@ while read -r name version sha size file flag; do
     *[!A-Za-z0-9@._+:-]*) echo "error: the EigindOS package list has an entry that is not plain: $name"; exit 1 ;;
   esac
   case $file in -* | .*) echo "error: the EigindOS package list names a bad file: $file"; exit 1 ;; esac
+  case $file in *.pkg.tar.zst) ;; *) echo "error: the EigindOS package list names a bad file: $file"; exit 1 ;; esac
   have=$(pacman -Q -- "$name" 2>/dev/null | cut -d' ' -f2) || have=
   if [ -n "$have" ]; then
     [ "$(vercmp "$version" "$have")" -gt 0 ] || continue
   else
-    [ "${flag:-}" = install ] || continue
+    # The feed only updates what is installed. The one exception is eigindos-keyring, which adds
+    # the signed [eigindos] repository; from then on pacman checks every package's signature.
+    [ "$name" = eigindos-keyring ] || continue
   fi
   echo " $file downloading..."
   curl -fsS --max-time 1800 -o "$dir/$file" "$feed/download/eigindos/$file"

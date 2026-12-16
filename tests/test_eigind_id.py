@@ -23,6 +23,7 @@ class LinkedTest(unittest.TestCase):
             (idp.pwd, 'getpwnam', Mock(return_value=Mock(pw_uid=1001))),
             (idp, 'read_secret', Mock(return_value='test-input')),
             (idp, 'same_password', Mock(return_value=True)),
+            (idp, 'local_is_yescrypt', Mock(return_value=True)),
             (idp, 'set_local', Mock()), (idp, 'Login', Mock())
         ]:
             m = patch.object(obj, attr, value)
@@ -64,10 +65,20 @@ class LinkedTest(unittest.TestCase):
             self.unlock_peer()
 
     def test_unlock_rejects_online_failure(self):
-        self.login.authenticate.side_effect = idp.Denied('Credentials or MFA rejected')
+        self.login.authenticate.side_effect = idp.Denied(idp.WRONG_PASSWORD)
         with self.assertRaises(idp.Denied):
             self.unlock_peer()
         self.assertTrue(json.loads(self.path.read_text())['stale'])
+
+    def test_passing_failures_do_not_make_the_password_stale(self):
+        # Rate limits, locks, server errors and wrong MFA codes are not a wrong password.
+        for reason in ('Credentials or MFA rejected', 'Sign-in failed', 'Connection interrupted'):
+            self.login.authenticate.side_effect = idp.Denied(reason)
+            with self.assertRaises(idp.Denied):
+                idp.linked('tester', 'auth')
+            self.assertNotIn('stale', json.loads(self.path.read_text()))
+        self.login.authenticate.side_effect = idp.Offline()
+        idp.linked('tester', 'auth')
 
     def test_offline_no_expiry(self):
         self.login.authenticate.side_effect = idp.Offline()
@@ -79,7 +90,7 @@ class LinkedTest(unittest.TestCase):
             idp.linked('tester', 'auth')
 
     def test_online_rejection_is_final(self):
-        self.login.authenticate.side_effect = idp.Denied('Credentials or MFA rejected')
+        self.login.authenticate.side_effect = idp.Denied(idp.WRONG_PASSWORD)
         with self.assertRaises(idp.Denied):
             idp.linked('tester', 'auth')
         self.login.authenticate.side_effect = idp.Offline()
@@ -92,6 +103,16 @@ class LinkedTest(unittest.TestCase):
         idp.set_local.assert_called_once_with('tester', 'test-input')
         self.assertNotIn('test-input', self.path.read_text())
         self.assertNotIn('session', self.path.read_text())
+
+    def test_old_verifier_is_rehashed_after_online_login(self):
+        idp.local_is_yescrypt.return_value = False
+        idp.linked('tester', 'auth')
+        idp.set_local.assert_called_once_with('tester', 'test-input')
+        self.assertNotIn('stale', json.loads(self.path.read_text()))
+        idp.set_local.reset_mock()
+        idp.local_is_yescrypt.return_value = True
+        idp.linked('tester', 'auth')
+        idp.set_local.assert_not_called()
 
     def test_other_account_denied(self):
         for field in ('sub', 'issuer', 'tenant'):
@@ -137,6 +158,20 @@ class AuthorizationTest(unittest.TestCase):
         login.conn.request.side_effect = idp.ssl.SSLCertVerificationError()
         with self.assertRaises(idp.Denied):
             login.authenticate('test@example.test', 'fixture')
+
+    def test_only_the_wrong_password_answer_is_a_wrong_password(self):
+        cases = [('/login?e=invalid', idp.WRONG_PASSWORD),
+                 ('/login?e=limited', 'Credentials or MFA rejected'),
+                 ('/login?e=locked', 'Credentials or MFA rejected'),
+                 ('', 'Credentials or MFA rejected')]
+        for location, reason in cases:
+            login = idp.Login()
+            login.cookies = {'eigind_csrf': 'test'}
+            status = 500 if not location else 303
+            login.request = Mock(side_effect=[(200, '', b''), (status, location, b'')])
+            with self.assertRaises(idp.Denied) as caught:
+                login.authenticate('test@example.test', 'fixture')
+            self.assertEqual(str(caught.exception), reason, location)
 
     def test_mfa_is_required(self):
         login = idp.Login()

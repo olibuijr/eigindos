@@ -51,7 +51,9 @@ Rebuild the ISO and reinstall only when the installer itself changes.
   `<name>-eigindos` with `provides=(<name>=<version>)` and `conflicts=(<name>)`, and keep Arch's sources, patches and
   checksums untouched; our patches come after them.
 - **The offline repository is Arch-signed only.** `bin/build-repo` rejects anything not signed by an Arch key. The only
-  exceptions are the packages in `[eigindos]` (built from `packages/` or fetched by `bin/fetch-t2` with SHA256 checks).
+  exceptions are the packages in the ISO's `[eigindos]`: for every `packages/*/PKGBUILD` exactly the version it names,
+  built from this checkout (`bin/build-repo` fails when one is missing), plus the prebuilt T2 packages fetched by
+  `bin/fetch-t2` with SHA256 checks. Installed systems use the online `[eigindos]`, signed with the EigindOS Build Key.
 - **Hardware-specific packages are installed only when the hardware is detected** (`pci_has` in
   `installer/eigindos-install`). Add new hardware there and to `installer/repo-packages.txt`, and document it in the
   README's hardware table.

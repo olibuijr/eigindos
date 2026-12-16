@@ -1,0 +1,22 @@
+# Trusts the EigindOS Testing Key in pacman's keyring. It does not add [eigindos-testing] to
+# /etc/pacman.conf: people who want it add the section themselves (see the developer portal).
+testing_key=2FE6D9AFBD460FFBA63CDA439A08540123AFB07E
+
+post_upgrade() {
+  if usr/bin/pacman-key -l >/dev/null 2>&1; then
+    usr/bin/pacman-key --populate eigindos-testing
+  fi
+}
+
+post_install() {
+  if [ -x usr/bin/pacman-key ]; then
+    post_upgrade
+  fi
+}
+
+# Without this package the testing key must not stay trusted (it would be accepted for [eigindos]).
+post_remove() {
+  if usr/bin/pacman-key --list-keys "$testing_key" >/dev/null 2>&1; then
+    usr/bin/pacman-key --delete "$testing_key" >/dev/null 2>&1 || true
+  fi
+}

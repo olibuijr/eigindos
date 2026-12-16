@@ -7,11 +7,47 @@ D=${VMDIR:-/mnt/akurai/home/olibuijr/vms/eigindos}/repo
 mapfile -t PKGS < <(sed 's/#.*//' installer/repo-packages.txt installer/live-packages.txt | tr -s ' \t' '\n' | grep -v '^$' | sort -u)
 mkdir -p "$D/x86_64" "$D/eigindos"
 rm -f "$D/build-epoch"
-# EigindOS's own packages (packages/*/ built with makepkg) form the [eigindos] repo, listed before core/extra.
-# Unsigned for now (SigLevel Optional TrustAll on this repo only) until EigindOS has a signing key.
+# EigindOS's own packages form the [eigindos] repo, listed before core/extra. On the ISO it is a local,
+# unsigned copy (SigLevel Optional TrustAll on this repo only: the files come from this checkout);
+# installed systems switch to the signed online [eigindos] (eigindos-install).
+# Every packages/*/PKGBUILD must be built at exactly the version it names (makepkg in its folder, or
+# ci/build-packages.sh into out/repo/), and only that file is used, so an old build left in a folder
+# never reaches the ISO.
 rm -f "$D/eigindos/"*
-for f in packages/*/*.pkg.tar.zst; do [[ -e $f && $f != *-debug-* ]] && cp "$f" "$D/eigindos/"; done
-( cd "$D/eigindos" && ls *.pkg.tar.zst >/dev/null 2>&1 && repo-add -q eigindos.db.tar.gz *.pkg.tar.zst >/dev/null && cp -L eigindos.db.tar.gz eigindos.db.new && rm -f eigindos.db eigindos.db.tar.gz eigindos.files* && mv eigindos.db.new eigindos.db ) || true
+not_built=()
+for pkgbuild in packages/*/PKGBUILD; do
+  dir=${pkgbuild%/PKGBUILD}
+  # Our own PKGBUILDs, sourced in a separate bash: the file names makepkg gives the packages.
+  if ! names=$(cd "$dir" && bash -c '. ./PKGBUILD
+      a=any; for x in "${arch[@]}"; do if [[ $x == x86_64 ]]; then a=x86_64; fi; done
+      for n in "${pkgname[@]}"; do echo "$n-${epoch:+$epoch:}$pkgver-$pkgrel-$a.pkg.tar.zst"; done'); then
+    echo "$pkgbuild: could not be read"
+    exit 1
+  fi
+  [[ -n $names ]] || { echo "$pkgbuild: names no package"; exit 1; }
+  while IFS= read -r f; do
+    if [[ -f $dir/$f ]]; then
+      cp "$dir/$f" "$D/eigindos/"
+    elif [[ -f out/repo/$f ]]; then
+      cp "out/repo/$f" "$D/eigindos/"
+    else
+      not_built+=("$dir: $f")
+    fi
+  done <<<"$names"
+done
+if [[ ${#not_built[@]} -gt 0 ]]; then
+  echo "these packages are not built at the version their PKGBUILD names (build them first, see README):"
+  printf '  %s\n' "${not_built[@]}"
+  exit 1
+fi
+# Prebuilt packages without a PKGBUILD (packages/apple-t2, packages/t2linux) are copied as they are.
+for dir in packages/*/; do
+  if [[ -f ${dir}PKGBUILD ]]; then continue; fi
+  for f in "$dir"*.pkg.tar.zst; do
+    if [[ -e $f && $f != *-debug-* ]]; then cp "$f" "$D/eigindos/"; fi
+  done
+done
+( cd "$D/eigindos" && repo-add -q eigindos.db.tar.gz ./*.pkg.tar.zst >/dev/null && cp -L eigindos.db.tar.gz eigindos.db.new && rm -f eigindos.db eigindos.db.tar.gz eigindos.files* && mv eigindos.db.new eigindos.db )
 printf '[options]\nArchitecture = auto\nSigLevel = Required DatabaseOptional\n[eigindos]\nSigLevel = Optional TrustAll\nServer = file://%s/eigindos\n[core]\nInclude = /etc/pacman.d/mirrorlist\n[extra]\nInclude = /etc/pacman.d/mirrorlist\n' "$D" >"$D/pacman.conf"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; mkdir "$T/db"
 P=(fakeroot pacman --config "$D/pacman.conf" --disable-sandbox --dbpath "$T/db" --logfile /dev/null)

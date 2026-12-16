@@ -250,10 +250,14 @@ git clone https://github.com/olibuijr/eigindos.git && cd eigindos
 1. **Build EigindOS's own packages** (each directory under `packages/` with a `PKGBUILD`):
 
    ```sh
-   for d in cosmic-greeter eigind-id-login eigind-launcher eigindos-settings eigindos-shortcuts eigindos-t2; do
-     (cd packages/$d && makepkg -f --nodeps --noconfirm)
+   for d in packages/*/; do
+     [ -f "$d/PKGBUILD" ] || continue
+     (cd "$d" && makepkg -f --nodeps --noconfirm)
    done
    ```
+
+   `bin/build-repo` uses exactly the version each `PKGBUILD` names and stops when one is not built.
+   `ci/build-packages.sh` does the same build into `out/repo/` (it skips what the online repository already has).
 
 2. **Fetch the T2 Mac packages** from t2linux (SHA256-checked against their repository database):
    `bin/fetch-t2`. Put `apple-bcm-firmware` and `t2bce_audio-alsa-ucm-conf` packages in `packages/apple-t2/`

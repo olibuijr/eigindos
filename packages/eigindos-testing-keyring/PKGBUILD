@@ -1,0 +1,21 @@
+# Maintainer: EigindOS
+# The EigindOS Testing Key for pacman: it signs [eigindos-testing] (developer packages from the
+# portal, re-signed on titan). Install this only to turn on [eigindos-testing]: pacman cannot limit
+# a key to one repository, so a trusted testing key is accepted for every repository, [eigindos]
+# included. That is why it is not part of eigindos-keyring.
+# eigindos-testing.gpg is the exported public key: gpg --export 2FE6D9AFBD460FFBA63CDA439A08540123AFB07E
+pkgname=eigindos-testing-keyring
+pkgver=20261216
+pkgrel=1
+pkgdesc="EigindOS testing key, for people who use the [eigindos-testing] repository"
+arch=(any)
+license=(GPL-3.0-only)
+depends=(pacman eigindos-keyring)
+install=eigindos-testing-keyring.install
+source=(eigindos-testing.gpg eigindos-testing-trusted eigindos-testing-revoked)
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -Dm644 -t "$pkgdir/usr/share/pacman/keyrings" \
+    "$srcdir/eigindos-testing.gpg" "$srcdir/eigindos-testing-trusted" "$srcdir/eigindos-testing-revoked"
+}

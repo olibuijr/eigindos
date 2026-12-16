@@ -6,7 +6,11 @@
 #
 # What it does:
 #   1. GET /internal/incoming on the portal (bearer token), download each package and its
-#      developer signature, and check the SHA-256 the portal recorded. A package that fails a check
+#      developer signature, and check the SHA-256 the portal recorded, the developer's signature
+#      (gpgv against the public key the queue entry carries, which must be the key_fingerprint the
+#      portal recorded; checked in a keyring of its own, never the signing keyring), and that the
+#      package name and its provides, replaces and conflicts are not reserved for EigindOS (the same
+#      list as the portal's RESERVED_NAMES, a second line of defence). A package that fails a check
 #      is reported to the portal as rejected and left out.
 #   2. Copy the good packages into the local repository, sign each with the EigindOS Testing Key,
 #      and add them with repo-add --sign (the database is signed too).
@@ -26,6 +30,8 @@
 #   EIGINDOS_PORTAL_TOKEN_FILE      default $HOME/.config/eigindos-signing/portal-token
 #   EIGINDOS_REPO_DIR               default $HOME/.local/share/eigindos-repo/eigindos-testing/x86_64
 #   EIGINDOS_REPO_REMOTE            default akurai-ec2:/var/www/eigindos/repo/eigindos-testing/x86_64/
+#   EIGINDOS_RESERVED_NAMES         more reserved package names (space separated; a trailing * matches
+#                                   every name with that start), like reserved_names in the portal
 set -eEuo pipefail
 
 export GNUPGHOME="$HOME/.config/eigindos-signing/gnupg"
@@ -43,7 +49,7 @@ DRY_RUN=0
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 die() { log "error: $*"; exit 1; }
 
-for tool in curl python3 gpg repo-add rsync sha256sum bsdtar flock; do
+for tool in curl python3 gpg gpgv repo-add rsync sha256sum bsdtar flock awk; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 
@@ -72,13 +78,72 @@ report() {
     "$PORTAL_URL/internal/incoming/$1/done" >/dev/null
 }
 
+# Package names a developer may not publish: EigindOS's own packages and the core of the system.
+# Keep this in step with RESERVED_NAMES in the portal (src/pkg.rs). Case does not matter.
+is_reserved() {
+  local name=${1,,} pattern
+  local -a extra=()
+  case "$name" in
+    eigindos* | eigind | eigind-* | cosmic-greeter* | cosmic-osd* | linux* | pacman* | \
+      archlinux-keyring | systemd* | glibc | filesystem | base | sudo | openssh | grub | limine | \
+      mkinitcpio* | apple-t2* | apple-bcm-firmware | t2fanrd | t2bce* | tiny-dfr)
+      return 0 ;;
+  esac
+  read -r -a extra <<<"${EIGINDOS_RESERVED_NAMES:-}"
+  for pattern in "${extra[@]}"; do
+    pattern=${pattern,,}
+    if [[ "$pattern" == *"*" ]]; then
+      [[ "$name" == "${pattern%"*"}"* ]] && return 0
+    else
+      [[ "$name" == "$pattern" ]] && return 0
+    fi
+  done
+  return 1
+}
+
+# Checks a developer's detached signature: verify_signature <package> <signature> <key file> <fingerprint>.
+# The armored key from the portal goes into a keyring of its own (a new directory per package, never
+# the GNUPGHOME with the repository key), and the signature must verify with gpgv against it and
+# come from the primary key <fingerprint>, the key the portal recorded for the upload.
+verify_signature() {
+  local package=$1 signature=$2 keyfile=$3 want=${4^^} home status signer
+  home=$(mktemp -d "$WORK/devkey.XXXXXX")
+  chmod 700 "$home"
+  gpg --batch --quiet --homedir "$home" --dearmor --output "$home/developer.gpg" "$keyfile" 2>/dev/null || return 1
+  status=$(gpgv --homedir "$home" --keyring "$home/developer.gpg" --status-fd 1 "$signature" "$package" 2>/dev/null) || return 1
+  grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" || return 1
+  if grep -Eq '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) ' <<<"$status"; then
+    return 1
+  fi
+  # VALIDSIG <key fpr> <date> <time> <expiry> <version> <reserved> <algo> <hash> <class> <primary fpr>
+  signer=$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print toupper($12) }' <<<"$status")
+  [[ -n "$signer" && "$signer" == "$want" ]]
+}
+
+# Rejects one queue entry and drops what was downloaded for it: reject <id> <file or ""> <message>.
+reject() {
+  report "$1" rejected "$3"
+  REJECTED=$((REJECTED + 1))
+  if [[ -n "$2" ]]; then
+    rm -f "$WORK/in/$2" "$WORK/in/$2.sig"
+  fi
+}
+
 log "reading the queue from $PORTAL_URL"
 api "$PORTAL_URL/internal/incoming" > "$WORK/queue.json"
+mkdir -p "$WORK/keys"
+# One line per entry (tab separated), and the public key that signed it in keys/<id>.asc.
 python3 -I -c '
-import json, sys
+import json, os, re, sys
 for item in json.load(open(sys.argv[1])):
-    print("\t".join(str(item.get(k, "")) for k in ("id", "file", "sha256", "pkgname", "pkgver")))
-' "$WORK/queue.json" > "$WORK/queue.tsv"
+    # "-" for a missing value: read with IFS=tab would merge empty fields and shift the columns.
+    fields = [str(item.get(k) or "-") for k in ("id", "file", "sha256", "pkgname", "pkgver", "key_fingerprint")]
+    print("\t".join(f.replace("\t", " ").replace("\n", " ") for f in fields))
+    key = item.get("signing_key")
+    if re.fullmatch(r"[0-9A-Z]{26}", fields[0]) and isinstance(key, str) and key.strip():
+        with open(os.path.join(sys.argv[2], fields[0] + ".asc"), "w") as out:
+            out.write(key)
+' "$WORK/queue.json" "$WORK/keys" > "$WORK/queue.tsv"
 
 if [[ ! -s "$WORK/queue.tsv" ]]; then
   log "the queue is empty, nothing to publish"
@@ -93,12 +158,25 @@ fi
 mkdir -p "$WORK/in"
 ACCEPTED=()   # tab separated: id, file
 REJECTED=0
-while IFS=$'\t' read -r id file sha pkgname pkgver; do
+while IFS=$'\t' read -r id file sha pkgname pkgver fpr; do
   # The portal checks these already; this is a second line of defence for a file that goes into a repository.
   [[ "$id" =~ ^[0-9A-Z]{26}$ ]] || { log "skipping an entry with an odd id"; continue; }
   if [[ ! "$file" =~ ^[A-Za-z0-9@._+-]+\.pkg\.tar\.zst$ || "$file" == .* || "$file" == -* ]]; then
-    report "$id" rejected "The file name is not allowed."
-    REJECTED=$((REJECTED + 1))
+    reject "$id" "" "The file name is not allowed."
+    continue
+  fi
+  if is_reserved "$pkgname"; then
+    log "$file: $pkgname is reserved for EigindOS"
+    reject "$id" "$file" "The package name $pkgname is reserved for EigindOS."
+    continue
+  fi
+  if [[ ! "$fpr" =~ ^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$ ]]; then
+    reject "$id" "$file" "The upload record has no valid key fingerprint."
+    continue
+  fi
+  if [[ ! -s "$WORK/keys/$id.asc" ]]; then
+    log "$file: the portal sent no active key for $fpr"
+    reject "$id" "$file" "The key that signed the package is no longer active. Sign it with an active key and upload it again."
     continue
   fi
   log "fetching $file ($pkgname $pkgver)"
@@ -107,15 +185,35 @@ while IFS=$'\t' read -r id file sha pkgname pkgver; do
   got=$(sha256sum "$WORK/in/$file" | cut -d' ' -f1)
   if [[ "$got" != "$sha" ]]; then
     log "$file: SHA-256 does not match the portal's record"
-    report "$id" rejected "The SHA-256 of the downloaded package did not match the upload record."
-    REJECTED=$((REJECTED + 1))
-    rm -f "$WORK/in/$file" "$WORK/in/$file.sig"
+    reject "$id" "$file" "The SHA-256 of the downloaded package did not match the upload record."
     continue
   fi
-  if ! bsdtar -xOf "$WORK/in/$file" .PKGINFO >/dev/null 2>&1; then
-    report "$id" rejected "The package could not be read on the repository machine."
-    REJECTED=$((REJECTED + 1))
-    rm -f "$WORK/in/$file" "$WORK/in/$file.sig"
+  if ! verify_signature "$WORK/in/$file" "$WORK/in/$file.sig" "$WORK/keys/$id.asc" "$fpr"; then
+    log "$file: the developer signature does not verify against key $fpr"
+    reject "$id" "$file" "The developer signature did not verify on the repository machine."
+    continue
+  fi
+  if ! pkginfo=$(bsdtar -xOf "$WORK/in/$file" .PKGINFO 2>/dev/null); then
+    reject "$id" "$file" "The package could not be read on the repository machine."
+    continue
+  fi
+  # The names inside the package itself, not only what the portal recorded.
+  real=$(awk -F' = ' '$1 == "pkgname" { print $2; exit }' <<<"$pkginfo")
+  if [[ "$real" != "$pkgname" ]]; then
+    reject "$id" "$file" "The package name in the package does not match the upload record."
+    continue
+  fi
+  bad=""
+  while IFS= read -r related; do
+    related=${related%%[<>=]*}
+    if [[ -n "$related" ]] && is_reserved "$related"; then
+      bad=$related
+      break
+    fi
+  done < <(awk -F' = ' '$1 == "provides" || $1 == "replaces" || $1 == "conflicts" { print $2 }' <<<"$pkginfo")
+  if [[ -n "$bad" ]]; then
+    log "$file: provides, replaces or conflicts with $bad, which is reserved"
+    reject "$id" "$file" "The package provides, replaces or conflicts with $bad, which is reserved for EigindOS."
     continue
   fi
   ACCEPTED+=("$id"$'\t'"$file")

@@ -31,6 +31,17 @@ CALLBACK = 'http://127.0.0.1:47851/callback'
 APPS = ('eigind-drive-desktop', 'eigind-mail-desktop', 'eigind-office-desktop')
 ROOT = Path('/var/lib/eigind-id')
 RUNTIME = Path('/run/eigind-id')
+# Eigind ID answered the password form with its wrong email or password redirect. Only this marks
+# the offline password stale; anything else (rate limit, lock, server error) is a passing failure.
+WRONG_PASSWORD = 'Credentials rejected'
+
+
+def login_error(location):
+    """The e= code of a redirect back to Eigind ID's /login page, or ''."""
+    parts = urlsplit(location)
+    if parts.path != '/login' or parts.netloc not in ('', HOST):
+        return ''
+    return parse_qs(parts.query).get('e', [''])[0]
 
 
 class Denied(Exception):
@@ -90,6 +101,8 @@ class Login:
         check(email and password and '\x00' not in password)
         check(self.request('/login', probe=True)[0] == 200)
         status, location, _ = self.form('/login', email=email, password=password, return_to='/account')
+        if status in (302, 303) and login_error(location) == 'invalid':
+            raise Denied(WRONG_PASSWORD)
         if location == '/mfa':
             if code is None:
                 raise NeedCode()
@@ -204,9 +217,17 @@ def enroll(user, profile):
         f'Match User {user}\n    AuthenticationMethods publickey\nMatch all\n')
 
 
+def local_hash(user):
+    return next(line for line in Path('/etc/shadow').read_text().splitlines()
+                if line.startswith(user + ':')).split(':')[1]
+
+
+def local_is_yescrypt(user):
+    return local_hash(user).startswith('$y$')
+
+
 def same_password(user, password):
-    shadow = next(line for line in Path('/etc/shadow').read_text().splitlines()
-                  if line.startswith(user + ':')).split(':')[1]
+    shadow = local_hash(user)
     check(shadow.startswith('$'), 'Local account locked')
     crypt = ctypes.CDLL('libcrypt.so.2').crypt
     crypt.restype = ctypes.c_char_p
@@ -255,7 +276,8 @@ def linked(user, action):
                 check(action != 'change' and local and not profile.get('stale'))
                 return
             except Denied as exc:
-                if local and str(exc) == 'Credentials or MFA rejected' and not login.cookies.get('eigind_mfa'):
+                # Only Eigind ID's explicit wrong password answer makes the offline password stale.
+                if local and str(exc) == WRONG_PASSWORD:
                     write(path, dict(profile, stale=True))
                 raise
             check(all(account[key] == profile[key] for key in ('sub', 'issuer', 'tenant')))
@@ -270,6 +292,11 @@ def linked(user, action):
                 if not local:
                     write(path, dict(profile, stale=True))
                     set_local(user, password)
+                elif not local_is_yescrypt(user):
+                    # The installer wrote a sha512-crypt verifier: store it as yescrypt now that
+                    # Eigind ID confirmed the password. Not being able to is no reason to refuse.
+                    with contextlib.suppress(Exception):
+                        set_local(user, password)
                 if not local or profile.get('stale'):
                     write(path, dict(account, uid=uid))
             if action in ('desktop', 'change'):
