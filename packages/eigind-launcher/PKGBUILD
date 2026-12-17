@@ -1,7 +1,7 @@
 # Maintainer: EigindOS
 pkgname=eigind-launcher
-pkgver=0.2.19
-pkgrel=3
+pkgver=0.2.20
+pkgrel=1
 pkgdesc="Browse, install and open Eigind apps, and keep EigindOS up to date"
 arch=(x86_64)
 url="https://apps.olibuijr.com"
@@ -9,7 +9,7 @@ depends=(glibc libsecret libxkbcommon wayland vulkan-icd-loader polkit pacman cu
 options=(!strip !debug)
 # The Linux archive the feed publishes; the checksum pins it.
 source=("$url/download/$pkgname-$pkgver-linux-x86_64.tar.gz")
-sha256sums=('bfc2b9255b67d56f3a549b105c7cb90e46310fc2e553dc03760fc08138f3c705')
+sha256sums=('55dcb1074bce2f99e9a701600202482e0220189895f025c824c3678271cdc674')
 
 package() {
   install -Dm755 "$srcdir/$pkgname/$pkgname" "$pkgdir/usr/lib/$pkgname/$pkgname"
