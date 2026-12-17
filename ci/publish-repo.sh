@@ -21,6 +21,17 @@ for p in out/repo/*.pkg.tar.zst "$prebuilt"/apple-t2/*.pkg.tar.zst "$prebuilt"/t
   [ -f "$p" ] || continue
   b=$(basename "$p")
   [ -f "$repo/$b" ] && continue
+  # Prebuilt packages do not come from this run: only a file pinned in git is signed.
+  case "$p" in
+    "$prebuilt"/*)
+      rel=${p#"$prebuilt"/}
+      sum=$(sha256sum "$p" | cut -d' ' -f1)
+      if ! grep -qxF "$sum  $rel" packages/prebuilt.sha256; then
+        echo "error: $rel is not pinned in packages/prebuilt.sha256; not signed" >&2
+        exit 1
+      fi
+      ;;
+  esac
   cp "$p" "$repo/$b"
   gpg --batch --yes --local-user "$key" --detach-sign --no-armor "$repo/$b"
   new="$new $repo/$b"

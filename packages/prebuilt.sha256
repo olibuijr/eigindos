@@ -1,0 +1,9 @@
+# SHA-256 of the prebuilt packages that are not built from a PKGBUILD here (packages/t2linux from the
+# unsigned arch-mact2 mirror, packages/apple-t2). bin/fetch-t2 and ci/publish-repo.sh refuse any file
+# that is not listed, so a changed upstream file is never signed with the Build Key unreviewed.
+# Bump on purpose with: bin/fetch-t2 --pin   (then review the diff and commit it).
+aa7838f4aaa81c0946c8c29fa9189245fe11a811841f1e12e8de27b934dc9b4b  t2linux/linux-t2-7.3.8.arch1-1-x86_64.pkg.tar.zst
+f5fcb013f1ccb888c7fcb3b29e1ac54325485550ed80e353ef4cc826f1414084  t2linux/t2fanrd-r21.01df44d-1-x86_64.pkg.tar.zst
+bb7db0d276310213a0f4ca76e8f6026bee3730eceb66e20034eb9a37e89aa89a  t2linux/tiny-dfr-v0.3.8.r0.ga79f2f4-1-x86_64.pkg.tar.zst
+f2cd47d9e3fb9658f16997b2d9ace3033b57925b8c6ddd86ccc3d07d0c3e9559  apple-t2/apple-bcm-firmware-14.0-1-any.pkg.tar.zst
+b9f71bc174eb287aae60fd11b2f388cba87c8ffee72648167af4c4cc22bbe7d3  apple-t2/t2bce_audio-alsa-ucm-conf-0.5.r5.a02d231-3-x86_64.pkg.tar.zst

@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # fetch-t2: download the T2 Mac packages from the t2linux arch-mact2 repository (owner decision 2026-12-13) into
 # packages/t2linux/, where bin/build-repo picks them up for the [eigindos] repo. The arch-mact2 repo is unsigned
-# (SigLevel Never upstream), so every file is checked against the SHA256 in the repository database.
-# Usage: bin/fetch-t2   (re-run to update; old versions are removed)
+# (SigLevel Never upstream) and its database comes from the same place as the files, so the SHA256 in
+# the database only catches a broken download. What decides is packages/prebuilt.sha256 in git: a file
+# whose hash is not pinned there is refused, so a changed or replaced upstream package never reaches
+# the signed [eigindos] repository without a reviewed commit.
+# Usage: bin/fetch-t2         fetch the pinned versions (fails when upstream has other files)
+#        bin/fetch-t2 --pin   take the current upstream versions and rewrite the pins: review the
+#                             diff of packages/prebuilt.sha256, then commit it
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MIRROR=${T2_MIRROR:-https://github.com/NoaHimesaka1873/arch-mact2-mirror/releases/download/release}
 PKGS=(linux-t2 t2fanrd tiny-dfr)   # T2 audio UCM and Wi-Fi firmware: packages/apple-t2
 OUT=packages/t2linux
+PINS=packages/prebuilt.sha256
+PIN=0; [[ ${1:-} == --pin ]] && PIN=1
+pinned() { grep -qxF "$1  t2linux/$2" "$PINS"; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 curl -fsSL --retry 3 -o "$T/db" "$MIRROR/arch-mact2.db"
 mkdir "$T/x"; tar -xf "$T/db" -C "$T/x"
@@ -23,11 +31,25 @@ for p in "${PKGS[@]}"; do
     echo "fetch-t2: downloading $f"
     curl -fsSL --retry 3 -o "$T/$f" "$MIRROR/$f"
     echo "$sum  $T/$f" | sha256sum -c --status || { echo "fetch-t2: SHA256 mismatch for $f" >&2; exit 1; }
+    if [[ $PIN == 0 ]] && ! pinned "$sum" "$f"; then
+      echo "fetch-t2: $f is not pinned in $PINS (upstream changed). Run bin/fetch-t2 --pin and review the diff." >&2
+      exit 1
+    fi
     mv "$T/$f" "$OUT/$f"
+  fi
+  have=$(sha256sum "$OUT/$f" | cut -d' ' -f1)
+  if [[ $PIN == 0 ]] && ! pinned "$have" "$f"; then
+    echo "fetch-t2: $OUT/$f is not pinned in $PINS. Run bin/fetch-t2 --pin and review the diff." >&2
+    exit 1
   fi
 done
 for f in "$OUT"/*.pkg.tar.zst; do
   [[ -e $f ]] || continue
   printf '%s\n' "${keep[@]}" | grep -qxF "$(basename "$f")" || rm -f "$f"
 done
+if [[ $PIN == 1 ]]; then
+  { grep '^#' "$PINS"; (cd packages && sha256sum t2linux/*.pkg.tar.zst apple-t2/*.pkg.tar.zst); } > "$T/pins"
+  mv "$T/pins" "$PINS"
+  echo "fetch-t2: pins rewritten; review 'git diff $PINS' and commit"
+fi
 ls -lh "$OUT"
